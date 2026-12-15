@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=3">
+  <link rel="stylesheet" href="./site/app.css?v=4">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=6"></script>
+  <script type="module" src="./site/app.js?v=7"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -557,16 +557,10 @@
           <datalist id="catGroupSuggestions"></datalist>
         </label>
       </div>
-      <div class="form-row-2">
-        <label class="field">
-          <span>二级分类名称</span>
-          <input type="text" id="catName" required placeholder="例如：咖啡茶饮" maxlength="24">
-        </label>
-        <label class="field">
-          <span>排序权重</span>
-          <input type="number" id="catSortOrder" value="80" min="0" max="9999">
-        </label>
-      </div>
+      <label class="field">
+        <span>二级分类名称</span>
+        <input type="text" id="catName" required placeholder="例如：咖啡茶饮" maxlength="24">
+      </label>
       <label class="toggle-line hidden" id="catArchivedWrap">
         <input type="checkbox" id="catArchived">
         <span>归档该分类</span>

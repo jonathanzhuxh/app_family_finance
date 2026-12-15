@@ -930,7 +930,7 @@ function renderCategoriesView() {
   }
 
   const activeCount = cats.filter((c) => !Number(c.archived)).length;
-  el('catTreeStats').textContent = `${groups.size} 个大类 · ${activeCount} 个启用子类`;
+  el('catTreeStats').textContent = `${groups.size} 个大类 · ${activeCount} 个启用子类（按住 ⋮⋮ 可拖拽排序）`;
 
   if (!groups.size) {
     catBox.appendChild(node('div', 'empty-state', '暂无分类，点击右上角「+ 新增分类」开始创建。'));
@@ -940,12 +940,22 @@ function renderCategoriesView() {
   for (const [groupName, children] of groups.entries()) {
     const details = document.createElement('details');
     details.className = 'cat-tree-group';
+    details.dataset.groupName = groupName;
     details.open = true;
 
     const summary = document.createElement('summary');
     summary.className = 'cat-tree-summary';
+    summary.draggable = true;
 
     const left = node('div', 'cat-tree-head-left');
+    const grpHandle = node('span', 'drag-handle cat-group-handle', '⋮⋮');
+    grpHandle.title = '拖动调整大类顺序';
+    grpHandle.setAttribute('aria-label', `拖动调整大类 ${groupName} 顺序`);
+    grpHandle.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    left.appendChild(grpHandle);
     left.appendChild(node('span', 'cat-tree-chevron', '▸'));
     left.appendChild(node('span', 'cat-tree-group-name', groupName));
     left.appendChild(node('span', 'cat-tree-count', `${children.length} 项`));
@@ -962,10 +972,18 @@ function renderCategoriesView() {
     details.appendChild(summary);
 
     const childrenBox = node('div', 'cat-tree-children');
+    childrenBox.dataset.groupName = groupName;
     for (const c of children) {
       const archived = Boolean(Number(c.archived));
       const row = node('div', `cat-tree-node${archived ? ' archived' : ''}`);
+      row.dataset.catId = c.id;
+      row.draggable = true;
+
       const nodeLeft = node('div', 'cat-tree-node-left');
+      const leafHandle = node('span', 'drag-handle cat-leaf-handle', '⋮⋮');
+      leafHandle.title = '拖动调整子类顺序或跨大类移动';
+      leafHandle.setAttribute('aria-label', `拖动调整分类 ${c.name} 顺序`);
+      nodeLeft.appendChild(leafHandle);
       nodeLeft.appendChild(node('span', 'cat-tree-leaf-name', c.name));
       if (archived) nodeLeft.appendChild(node('span', 'tx-badge tx-badge-muted', '已归档'));
       row.appendChild(nodeLeft);
@@ -980,6 +998,210 @@ function renderCategoriesView() {
     details.appendChild(childrenBox);
     catBox.appendChild(details);
   }
+
+  wireCategoryTreeDrag(catBox);
+}
+
+function snapshotCategoryTree(catBox) {
+  return [...catBox.querySelectorAll('.cat-tree-group')].map((grp) => {
+    const gName = grp.dataset.groupName || '';
+    const ids = [...grp.querySelectorAll('.cat-tree-node')].map((n) => n.dataset.catId).join(',');
+    return `${gName}:[${ids}]`;
+  }).join('|');
+}
+
+function wireCategoryTreeDrag(catBox) {
+  if (catBox.dataset.dragWired) return;
+  catBox.dataset.dragWired = '1';
+  let dragType = null; // 'group' | 'leaf'
+  let draggedEl = null;
+  let initialSnap = '';
+
+  const clearDragStyles = () => {
+    catBox.querySelectorAll('.dragging, .drag-over').forEach((n) => {
+      n.classList.remove('dragging', 'drag-over');
+    });
+  };
+
+  // Desktop HTML5 Drag & Drop
+  catBox.addEventListener('dragstart', (e) => {
+    const leaf = e.target.closest('.cat-tree-node');
+    if (leaf && catBox.contains(leaf)) {
+      e.stopPropagation();
+      dragType = 'leaf';
+      draggedEl = leaf;
+      initialSnap = snapshotCategoryTree(catBox);
+      leaf.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', leaf.dataset.catId || '');
+      }
+      return;
+    }
+    const summary = e.target.closest('.cat-tree-summary');
+    const grp = summary?.closest('.cat-tree-group');
+    if (grp && catBox.contains(grp)) {
+      dragType = 'group';
+      draggedEl = grp;
+      initialSnap = snapshotCategoryTree(catBox);
+      grp.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', grp.dataset.groupName || '');
+      }
+    }
+  });
+
+  catBox.addEventListener('dragover', (e) => {
+    if (!draggedEl || !dragType) return;
+    e.preventDefault();
+    catBox.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
+
+    if (dragType === 'group') {
+      const targetGrp = e.target.closest('.cat-tree-group');
+      if (!targetGrp || targetGrp === draggedEl || !catBox.contains(targetGrp)) return;
+      targetGrp.classList.add('drag-over');
+      const rect = targetGrp.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2;
+      catBox.insertBefore(draggedEl, after ? targetGrp.nextSibling : targetGrp);
+      return;
+    }
+
+    if (dragType === 'leaf') {
+      const targetLeaf = e.target.closest('.cat-tree-node');
+      if (targetLeaf && targetLeaf !== draggedEl && catBox.contains(targetLeaf)) {
+        targetLeaf.classList.add('drag-over');
+        const container = targetLeaf.parentElement;
+        const rect = targetLeaf.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        container.insertBefore(draggedEl, after ? targetLeaf.nextSibling : targetLeaf);
+        return;
+      }
+      const targetGrp = e.target.closest('.cat-tree-group');
+      if (targetGrp && catBox.contains(targetGrp)) {
+        targetGrp.classList.add('drag-over');
+        const container = targetGrp.querySelector('.cat-tree-children');
+        if (container && draggedEl.parentElement !== container) {
+          targetGrp.open = true;
+          container.appendChild(draggedEl);
+        }
+      }
+    }
+  });
+
+  catBox.addEventListener('dragend', () => {
+    if (!draggedEl) return;
+    clearDragStyles();
+    const nextSnap = snapshotCategoryTree(catBox);
+    draggedEl = null;
+    dragType = null;
+    if (nextSnap && nextSnap !== initialSnap) {
+      persistCategoryTreeOrder(catBox);
+    }
+  });
+
+  // Mobile / Touch Pointer Drag on handles
+  catBox.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const leafHandle = e.target.closest('.cat-leaf-handle');
+    const grpHandle = e.target.closest('.cat-group-handle');
+    const handle = leafHandle || grpHandle;
+    if (!handle) return;
+
+    const targetItem = leafHandle ? handle.closest('.cat-tree-node') : handle.closest('.cat-tree-group');
+    if (!targetItem || !catBox.contains(targetItem)) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    dragType = leafHandle ? 'leaf' : 'group';
+    draggedEl = targetItem;
+    initialSnap = snapshotCategoryTree(catBox);
+    targetItem.classList.add('dragging');
+    handle.setPointerCapture?.(e.pointerId);
+
+    const onMove = (ev) => {
+      if (!draggedEl) return;
+      const elAt = document.elementFromPoint(ev.clientX, ev.clientY);
+      if (!elAt) return;
+      if (dragType === 'group') {
+        const targetGrp = elAt.closest?.('.cat-tree-group');
+        if (!targetGrp || targetGrp === draggedEl || !catBox.contains(targetGrp)) return;
+        const rect = targetGrp.getBoundingClientRect();
+        const after = ev.clientY > rect.top + rect.height / 2;
+        catBox.insertBefore(draggedEl, after ? targetGrp.nextSibling : targetGrp);
+      } else {
+        const targetLeaf = elAt.closest?.('.cat-tree-node');
+        if (targetLeaf && targetLeaf !== draggedEl && catBox.contains(targetLeaf)) {
+          const container = targetLeaf.parentElement;
+          const rect = targetLeaf.getBoundingClientRect();
+          const after = ev.clientY > rect.top + rect.height / 2;
+          container.insertBefore(draggedEl, after ? targetLeaf.nextSibling : targetLeaf);
+          return;
+        }
+        const targetGrp = elAt.closest?.('.cat-tree-group');
+        if (targetGrp && catBox.contains(targetGrp)) {
+          const container = targetGrp.querySelector('.cat-tree-children');
+          if (container && draggedEl.parentElement !== container) {
+            targetGrp.open = true;
+            container.appendChild(draggedEl);
+          }
+        }
+      }
+    };
+
+    const onEnd = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onEnd);
+      handle.removeEventListener('pointercancel', onEnd);
+      if (!draggedEl) return;
+      clearDragStyles();
+      const nextSnap = snapshotCategoryTree(catBox);
+      draggedEl = null;
+      dragType = null;
+      if (nextSnap && nextSnap !== initialSnap) {
+        persistCategoryTreeOrder(catBox);
+      }
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onEnd);
+    handle.addEventListener('pointercancel', onEnd);
+  });
+}
+
+async function persistCategoryTreeOrder(catBox) {
+  const kind = state.settingsCatKind;
+  const baseOrder = kind === 'income' ? 1000 : 10;
+  const updates = [];
+  let seq = 0;
+
+  for (const grp of catBox.querySelectorAll('.cat-tree-group')) {
+    const groupName = grp.dataset.groupName || '其他';
+    for (const leaf of grp.querySelectorAll('.cat-tree-node')) {
+      const catId = leaf.dataset.catId;
+      if (!catId) continue;
+      updates.push({ id: catId, group_name: groupName, sort_order: baseOrder + seq });
+      seq += 1;
+    }
+  }
+  if (!updates.length) return;
+
+  const updateMap = new Map(updates.map((u) => [u.id, u]));
+  const nowIso = new Date().toISOString();
+  await updateFinanceConfig(
+    (cfg) => {
+      for (const cat of cfg.categories || []) {
+        const u = updateMap.get(cat.id);
+        if (u) {
+          cat.group_name = u.group_name;
+          cat.sort_order = u.sort_order;
+          cat.updated_at = nowIso;
+        }
+      }
+    },
+    `feat(finance): reorder ${kind} category tree`,
+    '分类顺序已保存',
+  );
 }
 
 // ============================================================================
@@ -1638,7 +1860,6 @@ function openCategoryDialog(cat = null, preset = {}) {
   el('catKind').value = cat?.kind || preset.kind || state.settingsCatKind;
   el('catGroupName').value = cat?.group_name || preset.group_name || '';
   el('catName').value = cat?.name || '';
-  el('catSortOrder').value = String(cat?.sort_order ?? 80);
   el('catArchived').checked = Boolean(Number(cat?.archived || 0));
   el('catArchivedWrap').classList.toggle('hidden', !cat);
 
@@ -1658,12 +1879,23 @@ async function saveCategoryForm(e) {
     el('categoryFormError').classList.remove('hidden');
     return;
   }
+  const kind = el('catKind').value;
+  const existingCat = state.editingCategoryId ? getCategoryMap().get(state.editingCategoryId) : null;
+  const sameKindCats = (state.config.categories || []).filter((c) => c.kind === kind);
+  const sameGroupCats = sameKindCats.filter((c) => c.group_name === groupName);
+  const baseDefault = kind === 'income' ? 1000 : 10;
+  const nextOrder = existingCat
+    ? Number(existingCat.sort_order || baseDefault)
+    : (sameGroupCats.length
+      ? Math.max(...sameGroupCats.map((c) => Number(c.sort_order || baseDefault))) + 1
+      : Math.max(baseDefault, ...sameKindCats.map((c) => Number(c.sort_order || baseDefault))) + 10);
+
   const payload = {
     id: state.editingCategoryId || makeId('cat'),
-    kind: el('catKind').value,
+    kind,
     group_name: groupName,
     name,
-    sort_order: Number(el('catSortOrder').value || 80),
+    sort_order: nextOrder,
     archived: el('catArchived').checked ? 1 : 0,
     updated_at: new Date().toISOString(),
   };

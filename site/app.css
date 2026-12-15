@@ -1777,3 +1777,34 @@ html, body {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
+
+/* ============================================================================
+   Category Tree Two-Level Drag-and-Drop Reordering
+   ============================================================================ */
+
+.cat-tree-group.dragging,
+.cat-tree-node.dragging {
+  opacity: 0.45;
+}
+
+.cat-tree-group.dragging {
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.cat-tree-group.drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cat-tree-node.drag-over {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.cat-group-handle,
+.cat-leaf-handle {
+  width: 28px;
+  height: 28px;
+  font-size: 14px;
+}
