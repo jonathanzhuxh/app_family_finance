@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=4">
+  <link rel="stylesheet" href="./site/app.css?v=5">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=11"></script>
+  <script type="module" src="./site/app.js?v=12"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -415,8 +415,15 @@
         <button type="button" class="kind-tab active" data-kind="expense">支出</button>
         <button type="button" class="kind-tab" data-kind="income">收入</button>
         <button type="button" class="kind-tab" data-kind="transfer">转账</button>
+        <button type="button" class="kind-tab" data-kind="template" id="txTemplateTab">模版</button>
       </div>
 
+      <div id="txTemplateSection" class="tx-template-section hidden">
+        <p class="field-hint">点击下方已设好的记账模板，自动带入信息后核对保存：</p>
+        <div id="txTemplatePicker" class="tx-template-picker"></div>
+      </div>
+
+      <div id="txMainFields">
       <div class="amount-hero">
         <span class="amount-currency-tag" id="txCurrencyTag">SGD</span>
         <input type="number" id="txAmount" step="0.01" inputmode="decimal" placeholder="0.00" required aria-label="金额">
@@ -465,6 +472,7 @@
           <button type="submit" id="txSubmitBtn" class="btn-primary">保存</button>
         </div>
       </footer>
+      </div>
     </form>
   </dialog>
 
@@ -567,6 +575,7 @@
       </label>
       <p class="form-error hidden" id="categoryFormError" role="alert"></p>
       <footer class="dialog-foot">
+        <button type="button" id="catDeleteBtn" class="btn-danger hidden">删除分类</button>
         <div class="dialog-foot-right">
           <button type="button" class="btn-secondary" data-close-dialog="categoryDialog">取消</button>
           <button type="submit" class="btn-primary">保存分类</button>

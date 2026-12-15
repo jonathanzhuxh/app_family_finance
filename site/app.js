@@ -979,6 +979,15 @@ function renderCategoriesView() {
       openCategoryDialog(null, { kind: state.settingsCatKind, group_name: groupName });
     });
     headActions.appendChild(addSubBtn);
+
+    const delGrpBtn = node('button', 'btn-ghost btn-sm btn-ghost-danger', '删除');
+    delGrpBtn.type = 'button';
+    delGrpBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      deleteCategoryGroup(state.settingsCatKind, groupName);
+    });
+    headActions.appendChild(delGrpBtn);
     summary.appendChild(headActions);
     details.appendChild(summary);
 
@@ -1361,6 +1370,7 @@ function openTxDialog(tx = null, preset = {}) {
   el('txFormError').classList.add('hidden');
   el('txDeleteBtn').classList.toggle('hidden', !tx);
   el('txSaveContinueBtn').classList.toggle('hidden', Boolean(tx));
+  el('txTemplateTab').classList.toggle('hidden', Boolean(tx));
 
   // Populate accounts
   const activeAccounts = (state.config.accounts || [])
@@ -1482,10 +1492,75 @@ function syncTxCurrencyAndTransferUi() {
   }
 }
 
+function renderTxTemplatePicker() {
+  const box = el('txTemplatePicker');
+  box.textContent = '';
+  const list = [...(state.config.recurring || [])]
+    .filter((r) => Number(r.enabled ?? 1) === 1)
+    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+
+  if (!list.length) {
+    const empty = node('div', 'empty-state', '尚未配置可用模板。');
+    const goBtn = node('button', 'btn-secondary btn-sm', '前往模版设置新增');
+    goBtn.type = 'button';
+    goBtn.addEventListener('click', () => {
+      el('txDialog').close();
+      switchTab('templates');
+    });
+    box.appendChild(empty);
+    box.appendChild(goBtn);
+    return;
+  }
+
+  const accMap = getAccountMap();
+  const catMap = getCategoryMap();
+  for (const rec of list) {
+    const acc = accMap.get(rec.account_id);
+    const toAcc = accMap.get(rec.to_account_id);
+    const cat = catMap.get(rec.category_id);
+
+    const btn = node('button', 'tx-template-item');
+    btn.type = 'button';
+    const info = node('div', 'tx-template-item-info');
+    info.appendChild(node('strong', '', rec.name));
+    const meta = [
+      TX_KIND_LABELS[rec.kind] || rec.kind,
+      cat ? `${cat.group_name}/${cat.name}` : '',
+      rec.kind === 'transfer' ? `${acc?.name || ''} → ${toAcc?.name || ''}` : (acc?.name || ''),
+    ].filter(Boolean).join(' · ');
+    info.appendChild(node('span', '', meta));
+    btn.appendChild(info);
+
+    const amtCls = rec.kind === 'income' ? 'amount-income' : rec.kind === 'transfer' ? 'amount-transfer' : 'amount-expense';
+    btn.appendChild(node('strong', `tx-amount ${amtCls}`, formatMoney(rec.amount, rec.currency)));
+
+    btn.addEventListener('click', () => {
+      state.txKind = rec.kind || 'expense';
+      el('txDialogTitle').textContent = `模板记账 · ${rec.name}`;
+      if (rec.account_id) el('txAccount').value = rec.account_id;
+      if (rec.to_account_id) el('txToAccount').value = rec.to_account_id;
+      el('txCategoryId').value = rec.category_id || '';
+      el('txAmount').value = rec.amount != null ? String(rec.amount) : '';
+      el('txToAmount').value = rec.to_amount != null ? String(rec.to_amount) : '';
+      el('txNote').value = rec.note || rec.name || '';
+      syncTxKindUi();
+      setTimeout(() => el('txAmount').focus(), 20);
+    });
+    box.appendChild(btn);
+  }
+}
+
 function syncTxKindUi() {
   document.querySelectorAll('#txKindTabs .kind-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.kind === state.txKind);
   });
+  const isTemplate = state.txKind === 'template';
+  el('txTemplateSection').classList.toggle('hidden', !isTemplate);
+  el('txMainFields').classList.toggle('hidden', isTemplate);
+  if (isTemplate) {
+    renderTxTemplatePicker();
+    return;
+  }
   const isTransfer = state.txKind === 'transfer';
   el('txAccountLabel').textContent = isTransfer ? '转出账户' : '账户';
   el('txToAccountField').classList.toggle('hidden', !isTransfer);
@@ -1906,7 +1981,67 @@ function openCategoryDialog(cat = null, preset = {}) {
   el('catName').value = cat?.name || '';
   el('catArchived').checked = Boolean(Number(cat?.archived || 0));
   el('catArchivedWrap').classList.toggle('hidden', !cat);
+  el('catDeleteBtn').classList.toggle('hidden', !cat);
   el('categoryDialog').showModal();
+}
+
+async function deleteCategory() {
+  if (!state.editingCategoryId) return;
+  const id = state.editingCategoryId;
+  const cat = getCategoryMap().get(id);
+  const errEl = el('categoryFormError');
+  errEl.classList.add('hidden');
+
+  const txCount = getAllTransactions().filter((t) => t.category_id === id).length;
+  if (txCount > 0) {
+    errEl.textContent = `该分类已有 ${txCount} 笔历史流水，为保护账本完整无法直接删除；请勾选上方「归档该分类」。`;
+    errEl.classList.remove('hidden');
+    return;
+  }
+  const recCount = (state.config.recurring || []).filter((r) => r.category_id === id).length;
+  if (recCount > 0) {
+    errEl.textContent = `该分类仍被 ${recCount} 个记账模板引用，请先修改或删除相关模板。`;
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  if (!confirm(`确认永久删除分类「${cat ? `${cat.group_name} / ${cat.name}` : id}」？`)) return;
+  const ok = await updateFinanceConfig(
+    (cfg) => {
+      cfg.categories = (cfg.categories || []).filter((c) => c.id !== id);
+      cfg.budgets = (cfg.budgets || []).filter((b) => !(b.scope_type === 'category' && b.scope_key === id));
+    },
+    `feat(finance): delete category ${cat ? `${cat.group_name}/${cat.name}` : id}`,
+    '分类已删除',
+  );
+  if (ok) el('categoryDialog').close();
+}
+
+async function deleteCategoryGroup(kind, groupName) {
+  const members = (state.config.categories || []).filter((c) => c.kind === kind && c.group_name === groupName);
+  const ids = new Set(members.map((c) => c.id));
+  const txCount = getAllTransactions().filter((t) => ids.has(t.category_id)).length;
+  if (txCount > 0) {
+    showToast(`大类「${groupName}」下已有 ${txCount} 笔历史流水，无法直接删除；请先归档或将子类移至其他大类。`, true);
+    return;
+  }
+  const recCount = (state.config.recurring || []).filter((r) => ids.has(r.category_id)).length;
+  if (recCount > 0) {
+    showToast(`大类「${groupName}」仍被 ${recCount} 个记账模板引用，请先修改或删除相关模板。`, true);
+    return;
+  }
+  if (!confirm(`确认永久删除一级大类「${groupName}」及其下全部 ${members.length} 个二级分类？`)) return;
+  await updateFinanceConfig(
+    (cfg) => {
+      cfg.categories = (cfg.categories || []).filter((c) => !(c.kind === kind && c.group_name === groupName));
+      cfg.budgets = (cfg.budgets || []).filter((b) => !(
+        (b.scope_type === 'group' && b.scope_key === groupName)
+        || (b.scope_type === 'category' && ids.has(b.scope_key))
+      ));
+    },
+    `feat(finance): delete category group ${groupName}`,
+    `已删除大类「${groupName}」`,
+  );
 }
 
 async function saveCategoryForm(e) {
@@ -2498,6 +2633,7 @@ function bindEvents() {
   el('accDeleteBtn').addEventListener('click', deleteAccount);
   el('catKind').addEventListener('change', () => syncCategoryGroupSuggestions());
   el('categoryForm').addEventListener('submit', saveCategoryForm);
+  el('catDeleteBtn').addEventListener('click', deleteCategory);
   el('budgetScopeType').addEventListener('change', syncBudgetScopeUi);
   el('budgetForm').addEventListener('submit', saveBudgetForm);
   el('budgetDeleteBtn').addEventListener('click', deleteBudget);
