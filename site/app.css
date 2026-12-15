@@ -2063,3 +2063,12 @@ html, body {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* Phase C: Tablet & Multi-Device Polish */
+body { overflow-x: clip; }
+@media (pointer: coarse) {
+  .kind-tab, .matrix-toggle-pill, .filter-selects select { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
