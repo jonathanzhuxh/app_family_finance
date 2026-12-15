@@ -1288,7 +1288,8 @@ function renderTemplatesView() {
     top.appendChild(info);
 
     const amtCls = rec.kind === 'income' ? 'amount-income' : rec.kind === 'transfer' ? 'amount-transfer' : 'amount-expense';
-    top.appendChild(node('strong', `tx-amount ${amtCls}`, formatMoney(rec.amount, rec.currency)));
+    const amtText = Number(rec.amount) > 0 ? formatMoney(rec.amount, rec.currency) : '按实填写';
+    top.appendChild(node('strong', `tx-amount ${amtCls}`, amtText));
     card.appendChild(top);
 
     if (!enabled || rec.note) {
@@ -1308,7 +1309,7 @@ function renderTemplatesView() {
         accountId: rec.account_id,
         toAccountId: rec.to_account_id || '',
         categoryId: rec.category_id || '',
-        amount: rec.amount,
+        amount: Number(rec.amount) > 0 ? rec.amount : null,
         toAmount: rec.to_amount,
         note: rec.note || rec.name,
       });
@@ -1687,7 +1688,8 @@ function renderTxTemplatePicker() {
     btn.appendChild(info);
 
     const amtCls = rec.kind === 'income' ? 'amount-income' : rec.kind === 'transfer' ? 'amount-transfer' : 'amount-expense';
-    btn.appendChild(node('strong', `tx-amount ${amtCls}`, formatMoney(rec.amount, rec.currency)));
+    const amtText = Number(rec.amount) > 0 ? formatMoney(rec.amount, rec.currency) : '按实填写';
+    btn.appendChild(node('strong', `tx-amount ${amtCls}`, amtText));
 
     btn.addEventListener('click', () => {
       state.txKind = rec.kind || 'expense';
@@ -1701,7 +1703,7 @@ function renderTxTemplatePicker() {
       );
       syncTxAccountDropdown(rec.account_id || '');
       if (rec.to_account_id) el('txToAccount').value = rec.to_account_id;
-      el('txAmount').value = rec.amount != null ? String(rec.amount) : '';
+      el('txAmount').value = Number(rec.amount) > 0 ? String(rec.amount) : '';
       el('txToAmount').value = rec.to_amount != null ? String(rec.to_amount) : '';
       el('txNote').value = rec.note || rec.name || '';
       syncTxKindUi(rec.category_id || '');
@@ -2485,9 +2487,10 @@ function openRecurringDialog(rec = null) {
 async function saveRecurringForm(e) {
   e.preventDefault();
   const name = el('recName').value.trim();
-  const amount = Number(el('recAmount').value);
-  if (!name || !Number.isFinite(amount) || amount <= 0) {
-    el('recurringFormError').textContent = '请填写模板名称和有效金额。';
+  const rawAmt = el('recAmount').value.trim();
+  const amount = rawAmt === '' ? 0 : Number(rawAmt);
+  if (!name || !Number.isFinite(amount) || amount < 0) {
+    el('recurringFormError').textContent = '请填写模板名称和有效的非负金额（可填 0）。';
     el('recurringFormError').classList.remove('hidden');
     return;
   }
