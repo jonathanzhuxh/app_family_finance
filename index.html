@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
   <link rel="stylesheet" href="./site/app.css?v=4">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=10"></script>
+  <script type="module" src="./site/app.js?v=11"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -554,8 +554,7 @@
         </label>
         <label class="field">
           <span>所属大类</span>
-          <input type="text" id="catGroupName" required list="catGroupSuggestions" placeholder="如：餐饮、购物、育儿" maxlength="24">
-          <datalist id="catGroupSuggestions"></datalist>
+          <select id="catGroupName" required></select>
         </label>
       </div>
       <label class="field">

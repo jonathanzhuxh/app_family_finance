@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'family-finance-shell-v10';
+const CACHE_NAME = 'family-finance-shell-v11';
 const SHELL_URLS = [
   './',
   './manifest.webmanifest?v=1',
@@ -12,7 +12,7 @@ const SHELL_URLS = [
   './assets/icon-192.png?v=1',
   './assets/icon-512.png?v=1',
   './site/app.css?v=4',
-  './site/app.js?v=10',
+  './site/app.js?v=11',
   './site/finance-model.js?v=3',
 ];
 
