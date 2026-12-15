@@ -1,4 +1,4 @@
-import { clearSession, readSession } from '/family/session.js?v=1';
+import { clearSession, readSession } from '/family/session.js?v=2';
 import { deriveFamilyTokenKey, loadFamilyWriteToken } from '/family/write-token.js?v=1';
 import {
   FamilyGitHubStore,
@@ -1825,7 +1825,7 @@ async function init() {
   }
 
   state.store = new FamilyGitHubStore(token, state.member);
-  el('memberBadge').textContent = state.member;
+  el('memberBadge').textContent = session.username || state.member;
 
   try {
     state.SQL = await loadSqlJs();
