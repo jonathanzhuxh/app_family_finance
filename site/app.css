@@ -1735,3 +1735,45 @@ html, body {
   margin-left: auto;
   white-space: nowrap;
 }
+
+/* ============================================================================
+   Account Drag-and-Drop Reordering
+   ============================================================================ */
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+  font-size: 15px;
+  line-height: 1;
+  user-select: none;
+}
+
+.drag-handle:hover {
+  background: var(--surface-dim);
+  color: var(--heading);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.account-card.dragging {
+  opacity: 0.45;
+  border-style: dashed;
+  border-color: var(--accent);
+}
+
+.account-card.drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}

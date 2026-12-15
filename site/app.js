@@ -482,8 +482,12 @@ function renderAccountsView() {
     section.appendChild(head);
 
     const grid = node('div', 'account-cards');
+    grid.dataset.accountType = typeInfo.key;
     for (const acc of list) {
       const card = node('article', `account-card${Number(acc.archived) ? ' archived' : ''}`);
+      card.dataset.accountId = acc.id;
+      card.draggable = true;
+
       const top = node('div', 'account-card-top');
       const left = node('div');
       left.appendChild(node('div', 'account-name', acc.name));
@@ -493,6 +497,12 @@ function renderAccountsView() {
       if (Number(acc.archived)) tags.appendChild(node('span', 'tx-badge tx-badge-muted', '已归档'));
       left.appendChild(tags);
       top.appendChild(left);
+
+      const handle = node('button', 'drag-handle', '⋮⋮');
+      handle.type = 'button';
+      handle.title = '按住拖动调整账户顺序';
+      handle.setAttribute('aria-label', `拖动调整 ${acc.name} 顺序`);
+      top.appendChild(handle);
       card.appendChild(top);
 
       const balEl = node('div', `account-balance${Number(acc.balance) < 0 ? ' negative' : ''}`, formatMoney(acc.balance, acc.currency));
@@ -521,6 +531,7 @@ function renderAccountsView() {
       card.appendChild(actions);
       grid.appendChild(card);
     }
+    wireAccountGridDrag(grid);
     section.appendChild(grid);
     container.appendChild(section);
   }
@@ -528,6 +539,117 @@ function renderAccountsView() {
   if (!renderedCount) {
     container.appendChild(node('div', 'empty-state', '当前筛选下没有账户。'));
   }
+}
+
+function wireAccountGridDrag(grid) {
+  let draggedCard = null;
+  let initialOrder = '';
+
+  const snapshotOrder = () => [...grid.querySelectorAll('.account-card')].map((c) => c.dataset.accountId).join(',');
+
+  // Desktop HTML5 Drag & Drop
+  grid.addEventListener('dragstart', (e) => {
+    const card = e.target.closest('.account-card');
+    if (!card || !grid.contains(card)) return;
+    draggedCard = card;
+    initialOrder = snapshotOrder();
+    card.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.accountId || '');
+    }
+  });
+
+  grid.addEventListener('dragover', (e) => {
+    if (!draggedCard) return;
+    e.preventDefault();
+    const target = e.target.closest('.account-card');
+    if (!target || target === draggedCard || !grid.contains(target)) return;
+    grid.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
+    target.classList.add('drag-over');
+    const rect = target.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2 || e.clientX > rect.left + rect.width / 2;
+    grid.insertBefore(draggedCard, after ? target.nextSibling : target);
+  });
+
+  grid.addEventListener('dragend', () => {
+    if (!draggedCard) return;
+    draggedCard.classList.remove('dragging');
+    grid.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
+    const nextOrder = snapshotOrder();
+    draggedCard = null;
+    if (nextOrder && nextOrder !== initialOrder) {
+      persistAccountOrder(grid);
+    }
+  });
+
+  // Touch / Mobile Pointer Drag on handle
+  grid.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const handle = e.target.closest('.drag-handle');
+    if (!handle) return;
+    const card = handle.closest('.account-card');
+    if (!card || !grid.contains(card)) return;
+    e.preventDefault();
+    draggedCard = card;
+    initialOrder = snapshotOrder();
+    card.classList.add('dragging');
+    handle.setPointerCapture?.(e.pointerId);
+
+    const onMove = (ev) => {
+      if (!draggedCard) return;
+      const elAtPoint = document.elementFromPoint(ev.clientX, ev.clientY);
+      const target = elAtPoint?.closest?.('.account-card');
+      if (!target || target === draggedCard || !grid.contains(target)) return;
+      const rect = target.getBoundingClientRect();
+      const after = ev.clientY > rect.top + rect.height / 2;
+      grid.insertBefore(draggedCard, after ? target.nextSibling : target);
+    };
+
+    const onEnd = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onEnd);
+      handle.removeEventListener('pointercancel', onEnd);
+      if (!draggedCard) return;
+      draggedCard.classList.remove('dragging');
+      const nextOrder = snapshotOrder();
+      draggedCard = null;
+      if (nextOrder && nextOrder !== initialOrder) {
+        persistAccountOrder(grid);
+      }
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onEnd);
+    handle.addEventListener('pointercancel', onEnd);
+  });
+}
+
+async function persistAccountOrder(grid) {
+  const orderedIds = [...grid.querySelectorAll('.account-card')].map((c) => c.dataset.accountId).filter(Boolean);
+  if (orderedIds.length < 2) return;
+
+  await updateFinanceConfig(
+    (cfg) => {
+      const accounts = cfg.accounts || [];
+      const currentSlots = orderedIds
+        .map((id) => accounts.find((a) => a.id === id)?.sort_order ?? 0)
+        .sort((a, b) => a - b);
+      // Ensure strictly increasing sort_order slots
+      for (let i = 1; i < currentSlots.length; i += 1) {
+        if (currentSlots[i] <= currentSlots[i - 1]) currentSlots[i] = currentSlots[i - 1] + 1;
+      }
+      orderedIds.forEach((id, idx) => {
+        const acc = accounts.find((a) => a.id === id);
+        if (acc) {
+          acc.sort_order = currentSlots[idx];
+          acc.updated_at = new Date().toISOString();
+        }
+      });
+    },
+    'feat(finance): reorder accounts via drag-and-drop',
+    '账户顺序已保存',
+  );
 }
 
 // ============================================================================
@@ -1340,7 +1462,6 @@ function openAccountDialog(acc = null, balanceInfo = null) {
   const cur = acc?.currency || 'SGD';
   el('accCurrency').value = cur;
   el('accBalanceCurrency').textContent = cur;
-  el('accSortOrder').value = String(acc?.sort_order ?? ((state.config.accounts?.length || 0) + 1));
   el('accBalance').value = acc && resolvedBal !== null ? String(resolvedBal) : '';
   el('accBalanceDate').value = todayIsoDate();
   el('accNotes').value = acc?.notes || '';
@@ -1375,13 +1496,15 @@ async function saveAccountForm(e) {
 
   const isNew = !state.editingAccountId;
   const nowIso = new Date().toISOString();
+  const existingAcc = state.editingAccountId ? getAccountMap().get(state.editingAccountId) : null;
+  const maxOrder = Math.max(0, ...(state.config.accounts || []).map((a) => Number(a.sort_order || 0)));
   const payload = {
     id: state.editingAccountId || makeId('acc'),
     name,
     owner: el('accOwner').value === 'S' ? 'S' : 'Z',
     account_type: el('accType').value,
     currency,
-    sort_order: Number(el('accSortOrder').value || 0),
+    sort_order: existingAcc ? Number(existingAcc.sort_order || 0) : (maxOrder + 1),
     archived: el('accArchived').checked ? 1 : 0,
     notes: el('accNotes').value.trim(),
     updated_at: nowIso,

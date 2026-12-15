@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=2">
+  <link rel="stylesheet" href="./site/app.css?v=3">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=3"></script>
+  <script type="module" src="./site/app.js?v=4"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -496,16 +496,10 @@
           </select>
         </label>
       </div>
-      <div class="form-row-2">
-        <label class="field">
-          <span>币种</span>
-          <input type="text" id="accCurrency" required value="SGD" maxlength="8" placeholder="SGD / CNY / USD">
-        </label>
-        <label class="field">
-          <span>排序权重</span>
-          <input type="number" id="accSortOrder" value="20" min="0" max="9999">
-        </label>
-      </div>
+      <label class="field">
+        <span>币种</span>
+        <input type="text" id="accCurrency" required value="SGD" maxlength="8" placeholder="SGD / CNY / USD">
+      </label>
       <div class="form-row-2">
         <label class="field">
           <span>当前余额（<span id="accBalanceCurrency">SGD</span>，可选）</span>
