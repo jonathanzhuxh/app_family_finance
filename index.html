@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
   <link rel="stylesheet" href="./site/app.css?v=2">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=2"></script>
+  <script type="module" src="./site/app.js?v=3"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -174,7 +174,6 @@
           <button type="button" class="chip-btn active" data-owner="all">家庭合计</button>
           <button type="button" class="chip-btn" data-owner="Z">Z</button>
           <button type="button" class="chip-btn" data-owner="S">S</button>
-          <button type="button" class="chip-btn" data-owner="共同">共同</button>
         </div>
 
         <div class="kpi-grid">
@@ -415,14 +414,12 @@
         <button type="button" class="kind-tab active" data-kind="expense">支出</button>
         <button type="button" class="kind-tab" data-kind="income">收入</button>
         <button type="button" class="kind-tab" data-kind="transfer">转账</button>
-        <button type="button" class="kind-tab" data-kind="balance_update">更新余额</button>
       </div>
 
       <div class="amount-hero">
         <span class="amount-currency-tag" id="txCurrencyTag">SGD</span>
         <input type="number" id="txAmount" step="0.01" inputmode="decimal" placeholder="0.00" required aria-label="金额">
       </div>
-      <p class="field-hint hidden" id="txBalanceHint">填写该账户此刻的实际余额（信用卡欠款请填负数，如 -1200.50）。</p>
 
       <div class="form-row-2">
         <label class="field">
@@ -439,14 +436,10 @@
         </label>
       </div>
 
-      <div class="form-row-2 hidden" id="txToAmountRow">
+      <div class="hidden" id="txToAmountRow">
         <label class="field">
           <span>转入金额（<span id="txToCurrencyTag">SGD</span>）</span>
           <input type="number" id="txToAmount" step="0.01" inputmode="decimal" placeholder="自动按汇率折算">
-        </label>
-        <label class="field">
-          <span>时间</span>
-          <input type="time" id="txTimeAlt">
         </label>
       </div>
 
@@ -462,24 +455,6 @@
         <div class="quick-note-chips" id="txQuickNoteChips" aria-label="高频备注快捷标签"></div>
       </div>
 
-      <details class="advanced-box">
-        <summary>更多选项（时间 / 统计与预算开关）</summary>
-        <div class="advanced-body">
-          <label class="field">
-            <span>时间</span>
-            <input type="time" id="txTime">
-          </label>
-          <label class="toggle-line">
-            <input type="checkbox" id="txIncludeStats" checked>
-            <span>计入收支报表统计</span>
-          </label>
-          <label class="toggle-line">
-            <input type="checkbox" id="txIncludeBudget" checked>
-            <span>计入月度预算消耗</span>
-          </label>
-        </div>
-      </details>
-
       <p class="form-error hidden" id="txFormError" role="alert"></p>
 
       <footer class="dialog-foot">
@@ -492,7 +467,7 @@
     </form>
   </dialog>
 
-  <!-- 弹窗 2：新增/编辑账户 -->
+  <!-- 弹窗 2：新增/编辑账户（含更新余额） -->
   <dialog id="accountDialog" class="app-dialog" aria-labelledby="accountDialogTitle">
     <form id="accountForm" class="dialog-form" novalidate>
       <header class="dialog-head">
@@ -509,19 +484,15 @@
           <select id="accOwner">
             <option value="Z">Z</option>
             <option value="S">S</option>
-            <option value="共同">共同</option>
           </select>
         </label>
         <label class="field">
           <span>账户类型</span>
           <select id="accType">
-            <option value="debit">借记卡 / 银行卡</option>
-            <option value="credit">信用卡</option>
-            <option value="ewallet">电子钱包</option>
             <option value="cash">现金</option>
-            <option value="investment">投资账户</option>
-            <option value="pension">企业年金 / 公积金</option>
-            <option value="equity">股权激励</option>
+            <option value="debit">借记账户（活期存款 / 电子钱包）</option>
+            <option value="credit">信用账户</option>
+            <option value="asset">资产账户（企业年金 / 股权激励 / 理财产品）</option>
           </select>
         </label>
       </div>
@@ -535,6 +506,17 @@
           <input type="number" id="accSortOrder" value="20" min="0" max="9999">
         </label>
       </div>
+      <div class="form-row-2">
+        <label class="field">
+          <span>当前余额（<span id="accBalanceCurrency">SGD</span>，可选）</span>
+          <input type="number" id="accBalance" step="0.01" inputmode="decimal" placeholder="留空则不改动余额">
+        </label>
+        <label class="field">
+          <span>余额校准日期</span>
+          <input type="date" id="accBalanceDate">
+        </label>
+      </div>
+      <p class="field-hint">修改当前余额会自动记入一笔余额校准记录（信用卡欠款请填负数，如 -1200.50）。</p>
       <label class="field">
         <span>备注（可选）</span>
         <input type="text" id="accNotes" maxlength="120" placeholder="卡号尾号、账单日等">

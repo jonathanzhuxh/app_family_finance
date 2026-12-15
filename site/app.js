@@ -25,7 +25,7 @@ import {
   todayIsoDate,
   transactionsToCsv,
   txToSgd,
-} from './finance-model.js?v=2';
+} from './finance-model.js?v=3';
 
 const el = (id) => document.getElementById(id);
 
@@ -60,6 +60,7 @@ const state = {
   editingTxId: null,
   txKind: 'expense',
   editingAccountId: null,
+  editingAccountBalance: null,
   editingCategoryId: null,
   editingBudgetId: null,
   editingRecurringId: null,
@@ -503,10 +504,10 @@ function renderAccountsView() {
       card.appendChild(node('div', 'account-balance-sub', subParts.join(' · ')));
 
       const actions = node('div', 'account-card-actions');
-      const calBtn = node('button', 'btn-secondary btn-sm', '校准余额');
-      calBtn.type = 'button';
-      calBtn.addEventListener('click', () => openTxDialog(null, { kind: 'balance_update', accountId: acc.id }));
-      actions.appendChild(calBtn);
+      const editBtn = node('button', 'btn-secondary btn-sm', '编辑 / 更新余额');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => openAccountDialog(getAccountMap().get(acc.id), acc));
+      actions.appendChild(editBtn);
 
       const ledgerBtn = node('button', 'btn-ghost btn-sm', '看流水');
       ledgerBtn.type = 'button';
@@ -516,11 +517,6 @@ function renderAccountsView() {
         switchTab('ledger');
       });
       actions.appendChild(ledgerBtn);
-
-      const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
-      editBtn.type = 'button';
-      editBtn.addEventListener('click', () => openAccountDialog(getAccountMap().get(acc.id)));
-      actions.appendChild(editBtn);
 
       card.appendChild(actions);
       grid.appendChild(card);
@@ -992,6 +988,15 @@ function renderSettingsView() {
 // ============================================================================
 
 function openTxDialog(tx = null, preset = {}) {
+  if (tx?.kind === 'balance_update') {
+    const acc = getAccountMap().get(tx.account_id);
+    const balRow = getAccountBalances().find((b) => b.id === tx.account_id);
+    if (acc) {
+      openAccountDialog(acc, balRow || null);
+      return;
+    }
+  }
+
   state.editingTxId = tx ? tx.id : null;
   state.txKind = tx ? tx.kind : (preset.kind || 'expense');
 
@@ -1032,12 +1037,7 @@ function openTxDialog(tx = null, preset = {}) {
     ? String(tx.to_amount)
     : (preset.toAmount != null ? String(preset.toAmount) : '');
   el('txDate').value = tx ? tx.tx_date : todayIsoDate();
-  const timeVal = tx ? (tx.tx_time || '00:00') : nowTimeHm();
-  el('txTime').value = timeVal;
-  el('txTimeAlt').value = timeVal;
   el('txNote').value = tx ? (tx.note || '') : (preset.note || '');
-  el('txIncludeStats').checked = tx ? Boolean(Number(tx.include_in_stats)) : true;
-  el('txIncludeBudget').checked = tx ? Boolean(Number(tx.include_in_budget)) : true;
   el('txCategoryId').value = tx?.category_id || preset.categoryId || '';
 
   renderQuickNoteChips();
@@ -1132,11 +1132,9 @@ function syncTxKindUi() {
     btn.classList.toggle('active', btn.dataset.kind === state.txKind);
   });
   const isTransfer = state.txKind === 'transfer';
-  const isBalance = state.txKind === 'balance_update';
   el('txAccountLabel').textContent = isTransfer ? '转出账户' : '账户';
   el('txToAccountField').classList.toggle('hidden', !isTransfer);
-  el('txCategorySection').classList.toggle('hidden', isTransfer || isBalance);
-  el('txBalanceHint').classList.toggle('hidden', !isBalance);
+  el('txCategorySection').classList.toggle('hidden', isTransfer);
   renderTxCategoryPicker();
   syncTxCurrencyAndTransferUi();
 }
@@ -1146,8 +1144,8 @@ async function saveTransaction({ keepOpen = false } = {}) {
   errEl.classList.add('hidden');
 
   const rawAmount = Number(el('txAmount').value);
-  if (!Number.isFinite(rawAmount) || (state.txKind !== 'balance_update' && rawAmount <= 0)) {
-    errEl.textContent = state.txKind === 'balance_update' ? '请输入有效的目标余额数字。' : '请输入大于 0 的金额。';
+  if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
+    errEl.textContent = '请输入大于 0 的金额。';
     errEl.classList.remove('hidden');
     return;
   }
@@ -1197,11 +1195,11 @@ async function saveTransaction({ keepOpen = false } = {}) {
   }
 
   const txDate = el('txDate').value || todayIsoDate();
-  const txTime = el('txTime').value || nowTimeHm();
   const nowIso = new Date().toISOString();
   const existing = state.editingTxId
     ? getAllTransactions().find((t) => t.id === state.editingTxId)
     : null;
+  const txTime = existing?.tx_time || nowTimeHm();
   const fxMap = getFxMap();
   const currencyCode = String(fromAcc.currency || 'SGD').toUpperCase();
   const existingRate = Number(existing?.fx_rate_to_sgd);
@@ -1226,8 +1224,8 @@ async function saveTransaction({ keepOpen = false } = {}) {
     to_currency: toCurrency,
     note: el('txNote').value.trim(),
     created_by: existing?.created_by || state.member,
-    include_in_stats: el('txIncludeStats').checked ? 1 : 0,
-    include_in_budget: el('txIncludeBudget').checked ? 1 : 0,
+    include_in_stats: existing ? Number(existing.include_in_stats ?? 1) : 1,
+    include_in_budget: existing ? Number(existing.include_in_budget ?? 1) : 1,
     updated_at: nowIso,
     updated_by: state.member,
   };
@@ -1327,15 +1325,24 @@ async function updateFinanceConfig(mutator, commitMsg, successMsg) {
   }
 }
 
-function openAccountDialog(acc = null) {
+function openAccountDialog(acc = null, balanceInfo = null) {
   state.editingAccountId = acc ? acc.id : null;
-  el('accountDialogTitle').textContent = acc ? '编辑账户' : '新增账户';
+  const resolvedBal = balanceInfo
+    ? Number(balanceInfo.balance)
+    : (acc ? Number(getAccountBalances().find((b) => b.id === acc.id)?.balance ?? 0) : null);
+  state.editingAccountBalance = resolvedBal;
+
+  el('accountDialogTitle').textContent = acc ? '编辑账户与余额' : '新增账户';
   el('accountFormError').classList.add('hidden');
   el('accName').value = acc?.name || '';
-  el('accOwner').value = acc?.owner || state.member;
-  el('accType').value = acc?.account_type || 'debit';
-  el('accCurrency').value = acc?.currency || 'SGD';
+  el('accOwner').value = acc?.owner === 'S' ? 'S' : (acc?.owner === 'Z' ? 'Z' : state.member);
+  el('accType').value = ['cash', 'debit', 'credit', 'asset'].includes(acc?.account_type) ? acc.account_type : 'debit';
+  const cur = acc?.currency || 'SGD';
+  el('accCurrency').value = cur;
+  el('accBalanceCurrency').textContent = cur;
   el('accSortOrder').value = String(acc?.sort_order ?? ((state.config.accounts?.length || 0) + 1));
+  el('accBalance').value = acc && resolvedBal !== null ? String(resolvedBal) : '';
+  el('accBalanceDate').value = todayIsoDate();
   el('accNotes').value = acc?.notes || '';
   el('accArchived').checked = Boolean(Number(acc?.archived || 0));
   el('accArchivedWrap').classList.toggle('hidden', !acc);
@@ -1344,18 +1351,34 @@ function openAccountDialog(acc = null) {
 
 async function saveAccountForm(e) {
   e.preventDefault();
+  const errEl = el('accountFormError');
+  errEl.classList.add('hidden');
   const name = el('accName').value.trim();
   const currency = el('accCurrency').value.trim().toUpperCase();
   if (!name || !currency) {
-    el('accountFormError').textContent = '请填写账户名称和币种。';
-    el('accountFormError').classList.remove('hidden');
+    errEl.textContent = '请填写账户名称和币种。';
+    errEl.classList.remove('hidden');
     return;
   }
+
+  const rawBalText = el('accBalance').value.trim();
+  let targetBalance = null;
+  if (rawBalText !== '') {
+    targetBalance = Number(rawBalText);
+    if (!Number.isFinite(targetBalance)) {
+      errEl.textContent = '请输入有效的余额数字。';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    targetBalance = Math.round(targetBalance * 100) / 100;
+  }
+
+  const isNew = !state.editingAccountId;
   const nowIso = new Date().toISOString();
   const payload = {
     id: state.editingAccountId || makeId('acc'),
     name,
-    owner: el('accOwner').value,
+    owner: el('accOwner').value === 'S' ? 'S' : 'Z',
     account_type: el('accType').value,
     currency,
     sort_order: Number(el('accSortOrder').value || 0),
@@ -1363,22 +1386,71 @@ async function saveAccountForm(e) {
     notes: el('accNotes').value.trim(),
     updated_at: nowIso,
   };
+
+  const shouldCalibrate = targetBalance !== null
+    && (isNew || state.editingAccountBalance === null || Math.abs(targetBalance - state.editingAccountBalance) > 0.0001);
+
   const ok = await updateFinanceConfig(
     (cfg) => {
       cfg.accounts = cfg.accounts || [];
       const idx = cfg.accounts.findIndex((a) => a.id === payload.id);
       if (idx >= 0) cfg.accounts[idx] = payload;
       else cfg.accounts.push(payload);
-      // Ensure currency exists in fx_rates
       cfg.fx_rates = cfg.fx_rates || [];
       if (!cfg.fx_rates.some((f) => f.currency === currency)) {
         cfg.fx_rates.push({ currency, to_sgd: 1.0, updated_at: nowIso });
       }
     },
-    `feat(finance): ${state.editingAccountId ? 'update' : 'add'} account ${payload.name}`,
-    '账户已保存',
+    `feat(finance): ${isNew ? 'add' : 'update'} account ${payload.name}`,
+    shouldCalibrate ? '' : '账户已保存',
   );
-  if (ok) el('accountDialog').close();
+  if (!ok) return;
+
+  if (shouldCalibrate) {
+    const balDate = el('accBalanceDate').value || todayIsoDate();
+    const fxMap = getFxMap();
+    const calEvent = {
+      op: 'upsert',
+      id: makeId('tx'),
+      tx_date: balDate,
+      tx_time: nowTimeHm(),
+      kind: 'balance_update',
+      category_id: null,
+      account_id: payload.id,
+      to_account_id: null,
+      amount: targetBalance,
+      currency,
+      fx_rate_to_sgd: fxMap.get(currency) ?? 1.0,
+      to_amount: null,
+      to_currency: null,
+      note: '账户余额校准',
+      created_by: state.member,
+      include_in_stats: 0,
+      include_in_budget: 0,
+      updated_at: new Date().toISOString(),
+      updated_by: state.member,
+    };
+    try {
+      setSyncStatus('syncing', '保存余额…');
+      await state.store.upsertShardEvents(
+        ledgerShardPath(balDate, state.member),
+        [calEvent],
+        `feat(finance): ${state.member} calibrate ${payload.name} to ${targetBalance} ${currency}`,
+        (r) => r.id,
+      );
+      state.events.push(calEvent);
+      rehydrateDb();
+      renderAll();
+      setSyncStatus('ok', `已同步 ${nowTimeHm()}`);
+      showToast('账户与最新余额已保存');
+    } catch (err) {
+      setSyncStatus('error', '余额校准失败');
+      errEl.textContent = err.message || '账户信息已保存，但余额校准写入失败，请重试。';
+      errEl.classList.remove('hidden');
+      return;
+    }
+  }
+  el('accountDialog').close();
 }
 
 function openCategoryDialog(cat = null, preset = {}) {
@@ -1886,7 +1958,6 @@ function bindEvents() {
   el('txAccount').addEventListener('change', syncTxCurrencyAndTransferUi);
   el('txToAccount').addEventListener('change', syncTxCurrencyAndTransferUi);
   el('txAmount').addEventListener('input', syncTxCurrencyAndTransferUi);
-  el('txTimeAlt').addEventListener('input', (e) => { el('txTime').value = e.target.value; });
   el('txForm').addEventListener('submit', (e) => {
     e.preventDefault();
     saveTransaction({ keepOpen: false });
@@ -1895,6 +1966,9 @@ function bindEvents() {
   el('txDeleteBtn').addEventListener('click', deleteCurrentTransaction);
 
   // Other dialog forms
+  el('accCurrency').addEventListener('input', (e) => {
+    el('accBalanceCurrency').textContent = (e.target.value.trim().toUpperCase() || 'SGD');
+  });
   el('accountForm').addEventListener('submit', saveAccountForm);
   el('categoryForm').addEventListener('submit', saveCategoryForm);
   el('budgetScopeType').addEventListener('change', syncBudgetScopeUi);

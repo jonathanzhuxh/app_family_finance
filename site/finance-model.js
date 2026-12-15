@@ -2,13 +2,10 @@
 // budget evaluation, monthly/annual report aggregation, and CSV/JSON export.
 
 export const ACCOUNT_TYPES = [
-  { key: 'debit', label: '借记卡 / 银行卡' },
-  { key: 'credit', label: '信用卡' },
-  { key: 'ewallet', label: '电子钱包' },
   { key: 'cash', label: '现金' },
-  { key: 'investment', label: '投资账户' },
-  { key: 'pension', label: '企业年金 / 公积金' },
-  { key: 'equity', label: '股权激励' },
+  { key: 'debit', label: '借记账户' },
+  { key: 'credit', label: '信用账户' },
+  { key: 'asset', label: '资产账户' },
 ];
 
 export const ACCOUNT_TYPE_MAP = new Map(ACCOUNT_TYPES.map((t) => [t.key, t.label]));
