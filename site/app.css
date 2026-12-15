@@ -1837,6 +1837,19 @@ html, body {
   border-radius: var(--radius);
 }
 
+.template-group-section.dragging {
+  opacity: 0.45;
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius);
+}
+
+.template-group-section.drag-over {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius);
+}
+
 /* ============================================================================
    Category Tree Two-Level Drag-and-Drop Reordering
    ============================================================================ */

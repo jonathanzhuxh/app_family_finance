@@ -1405,7 +1405,7 @@ function buildTemplateCard(rec, accMap, catMap) {
   top.appendChild(topLeft);
 
   const amtCls = rec.kind === 'income' ? 'amount-income' : rec.kind === 'transfer' ? 'amount-transfer' : 'amount-expense';
-  const amtText = Number(rec.amount) > 0 ? formatMoney(rec.amount, rec.currency) : '按实填写';
+  const amtText = formatMoney(Number(rec.amount) || 0, rec.currency);
   top.appendChild(node('strong', `tx-amount ${amtCls}`, amtText));
   card.appendChild(top);
 
@@ -1538,9 +1538,18 @@ function renderTemplatesView() {
 
   for (const sec of sections) {
     const secEl = node('section', 'template-group-section');
+    const canDragGroup = sec.isNamed && state.templateGroupFilter === 'all' && groups.length > 1;
+    if (sec.isNamed) secEl.dataset.groupKey = sec.key;
+    if (canDragGroup) secEl.draggable = true;
     if (groups.length > 0 || sec.isNamed) {
       const head = node('div', 'template-group-head');
       const title = node('div', 'template-group-title');
+      if (canDragGroup) {
+        const gHandle = node('span', 'drag-handle group-drag-handle', '⋮⋮');
+        gHandle.title = '拖拽调整模板分类顺序';
+        gHandle.setAttribute('aria-label', '拖拽调整模板分类顺序');
+        title.appendChild(gHandle);
+      }
       title.appendChild(node('span', '', sec.label));
       title.appendChild(node('span', 'tx-badge tx-badge-muted', `${sec.items.length} 个`));
       head.appendChild(title);
@@ -1582,45 +1591,48 @@ function wireTemplateListDrag(container) {
   container.dataset.dragWired = '1';
 
   let draggedCard = null;
+  let draggedGroup = null;
   let initialSnap = '';
 
-  const snapshotOrder = () => [...container.querySelectorAll('.recurring-list')].flatMap((grid) => {
-    const g = grid.dataset.templateGroup || '';
-    return [...grid.querySelectorAll('.recurring-card')].map((c) => `${c.dataset.recurringId}:${g}`);
-  }).join(',');
+  const snapshotOrder = () => {
+    const groupOrder = [...container.querySelectorAll('.template-group-section[data-group-key]')]
+      .map((s) => s.dataset.groupKey).join('|');
+    const cards = [...container.querySelectorAll('.recurring-list')].flatMap((grid) => {
+      const g = grid.dataset.templateGroup || '';
+      return [...grid.querySelectorAll('.recurring-card')].map((c) => `${c.dataset.recurringId}:${g}`);
+    }).join(',');
+    return `${groupOrder}#${cards}`;
+  };
 
   const clearDragStyles = () => {
     container.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
     container.querySelectorAll('.drag-over-group').forEach((n) => n.classList.remove('drag-over-group'));
   };
 
-  // Desktop HTML5 Drag & Drop (supports within-group and cross-group)
-  container.addEventListener('dragstart', (e) => {
-    const card = e.target.closest('.recurring-card');
-    if (!card || !container.contains(card)) return;
-    draggedCard = card;
-    initialSnap = snapshotOrder();
-    card.classList.add('dragging');
-    if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', card.dataset.recurringId || '');
-    }
-  });
+  // Move dragged group section relative to the named section under the pointer.
+  // Ungrouped section always stays at the end, so only named sections are valid targets.
+  const moveGroupTo = (clientY, elAtPoint) => {
+    const target = elAtPoint?.closest?.('.template-group-section[data-group-key]');
+    if (!target || target === draggedGroup || !container.contains(target)) return;
+    clearDragStyles();
+    target.classList.add('drag-over');
+    const rect = target.getBoundingClientRect();
+    const after = clientY > rect.top + rect.height / 2;
+    container.insertBefore(draggedGroup, after ? target.nextSibling : target);
+  };
 
-  container.addEventListener('dragover', (e) => {
-    if (!draggedCard) return;
-    e.preventDefault();
-    const targetCard = e.target.closest('.recurring-card');
+  const moveCardTo = (clientX, clientY, elAtPoint, useX) => {
+    const targetCard = elAtPoint?.closest?.('.recurring-card');
     if (targetCard && targetCard !== draggedCard && container.contains(targetCard)) {
       clearDragStyles();
       targetCard.classList.add('drag-over');
       const grid = targetCard.parentElement;
       const rect = targetCard.getBoundingClientRect();
-      const after = e.clientY > rect.top + rect.height / 2 || e.clientX > rect.left + rect.width / 2;
+      const after = clientY > rect.top + rect.height / 2 || (useX && clientX > rect.left + rect.width / 2);
       grid.insertBefore(draggedCard, after ? targetCard.nextSibling : targetCard);
       return;
     }
-    const targetGrid = e.target.closest('.recurring-list');
+    const targetGrid = elAtPoint?.closest?.('.recurring-list');
     if (targetGrid && container.contains(targetGrid) && draggedCard.parentElement !== targetGrid) {
       clearDragStyles();
       targetGrid.classList.add('drag-over-group');
@@ -1628,63 +1640,87 @@ function wireTemplateListDrag(container) {
       if (emptyHint) emptyHint.remove();
       targetGrid.appendChild(draggedCard);
     }
-  });
+  };
 
-  container.addEventListener('dragend', () => {
-    if (!draggedCard) return;
-    draggedCard.classList.remove('dragging');
+  const finishDrag = () => {
+    const moved = draggedCard || draggedGroup;
+    if (!moved) return;
+    moved.classList.remove('dragging');
     clearDragStyles();
     const nextSnap = snapshotOrder();
     draggedCard = null;
+    draggedGroup = null;
     if (nextSnap && nextSnap !== initialSnap) {
       persistTemplateOrder(container);
     }
+  };
+
+  // Desktop HTML5 Drag & Drop (cards within/across groups, and whole group sections)
+  container.addEventListener('dragstart', (e) => {
+    const card = e.target.closest('.recurring-card');
+    if (card && container.contains(card)) {
+      draggedCard = card;
+      initialSnap = snapshotOrder();
+      card.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', card.dataset.recurringId || '');
+      }
+      return;
+    }
+    const section = e.target.closest('.template-group-section[data-group-key]');
+    if (section && section.draggable && container.contains(section)) {
+      draggedGroup = section;
+      initialSnap = snapshotOrder();
+      section.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', section.dataset.groupKey || '');
+      }
+    }
   });
 
-  // Touch / Mobile Pointer Drag on handle
+  container.addEventListener('dragover', (e) => {
+    if (!draggedCard && !draggedGroup) return;
+    e.preventDefault();
+    if (draggedGroup) moveGroupTo(e.clientY, e.target);
+    else moveCardTo(e.clientX, e.clientY, e.target, true);
+  });
+
+  container.addEventListener('dragend', finishDrag);
+
+  // Touch / Mobile Pointer Drag on handles
   container.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') return;
     const handle = e.target.closest('.drag-handle');
     if (!handle) return;
-    const card = handle.closest('.recurring-card');
-    if (!card || !container.contains(card)) return;
+
+    if (handle.classList.contains('group-drag-handle')) {
+      const section = handle.closest('.template-group-section[data-group-key]');
+      if (!section || !container.contains(section)) return;
+      draggedGroup = section;
+    } else {
+      const card = handle.closest('.recurring-card');
+      if (!card || !container.contains(card)) return;
+      draggedCard = card;
+    }
     e.preventDefault();
-    draggedCard = card;
     initialSnap = snapshotOrder();
-    card.classList.add('dragging');
+    (draggedCard || draggedGroup).classList.add('dragging');
     handle.setPointerCapture?.(e.pointerId);
 
     const onMove = (ev) => {
-      if (!draggedCard) return;
       const elAtPoint = document.elementFromPoint(ev.clientX, ev.clientY);
-      const targetCard = elAtPoint?.closest?.('.recurring-card');
-      if (targetCard && targetCard !== draggedCard && container.contains(targetCard)) {
-        const grid = targetCard.parentElement;
-        const rect = targetCard.getBoundingClientRect();
-        const after = ev.clientY > rect.top + rect.height / 2;
-        grid.insertBefore(draggedCard, after ? targetCard.nextSibling : targetCard);
-        return;
-      }
-      const targetGrid = elAtPoint?.closest?.('.recurring-list');
-      if (targetGrid && container.contains(targetGrid) && draggedCard.parentElement !== targetGrid) {
-        const emptyHint = targetGrid.querySelector('.empty-state');
-        if (emptyHint) emptyHint.remove();
-        targetGrid.appendChild(draggedCard);
-      }
+      if (!elAtPoint) return;
+      if (draggedGroup) moveGroupTo(ev.clientY, elAtPoint);
+      else if (draggedCard) moveCardTo(ev.clientX, ev.clientY, elAtPoint, false);
     };
 
     const onEnd = () => {
       handle.removeEventListener('pointermove', onMove);
       handle.removeEventListener('pointerup', onEnd);
       handle.removeEventListener('pointercancel', onEnd);
-      if (!draggedCard) return;
-      draggedCard.classList.remove('dragging');
-      clearDragStyles();
-      const nextSnap = snapshotOrder();
-      draggedCard = null;
-      if (nextSnap && nextSnap !== initialSnap) {
-        persistTemplateOrder(container);
-      }
+      finishDrag();
     };
 
     handle.addEventListener('pointermove', onMove);
@@ -1702,14 +1738,23 @@ async function persistTemplateOrder(container) {
       if (id) orderedEntries.push({ id, groupName });
     }
   }
-  if (!orderedEntries.length) return;
+  const isFullView = state.templateGroupFilter === 'all';
+  const groupOrder = isFullView
+    ? [...container.querySelectorAll('.template-group-section[data-group-key]')].map((s) => s.dataset.groupKey)
+    : null;
+  if (!orderedEntries.length && !(groupOrder && groupOrder.length)) return;
 
   const nowIso = new Date().toISOString();
-  const isFullView = state.templateGroupFilter === 'all';
   await updateFinanceConfig(
     (cfg) => {
       const list = cfg.recurring || [];
       if (isFullView) {
+        // Persist category order (keep any categories not rendered, appended at the end)
+        cfg.meta = cfg.meta || {};
+        const prev = Array.isArray(cfg.meta.template_groups) ? cfg.meta.template_groups : [];
+        cfg.meta.template_groups = [...groupOrder, ...prev.filter((g) => !groupOrder.includes(g))];
+
+        // Full view DOM order == category order then card order, so quick entry "全部" stays in sync
         orderedEntries.forEach(({ id, groupName }, idx) => {
           const rec = list.find((r) => r.id === id);
           if (rec) {
@@ -1735,7 +1780,7 @@ async function persistTemplateOrder(container) {
         });
       }
     },
-    'feat(finance): reorder templates via drag-and-drop',
+    'feat(finance): reorder templates and template categories via drag-and-drop',
     '模板顺序已保存',
   );
 }
@@ -2157,7 +2202,7 @@ function renderTxTemplatePicker() {
     btn.appendChild(info);
 
     const amtCls = rec.kind === 'income' ? 'amount-income' : rec.kind === 'transfer' ? 'amount-transfer' : 'amount-expense';
-    const amtText = Number(rec.amount) > 0 ? formatMoney(rec.amount, rec.currency) : '按实填写';
+    const amtText = formatMoney(Number(rec.amount) || 0, rec.currency);
     btn.appendChild(node('strong', `tx-amount ${amtCls}`, amtText));
 
     btn.addEventListener('click', () => {
