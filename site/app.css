@@ -1767,15 +1767,24 @@ html, body {
   cursor: grabbing;
 }
 
-.account-card.dragging {
+.account-card.dragging,
+.recurring-card.dragging {
   opacity: 0.45;
   border-style: dashed;
   border-color: var(--accent);
 }
 
-.account-card.drag-over {
+.account-card.drag-over,
+.recurring-card.drag-over {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.recurring-top-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
 }
 
 /* ============================================================================

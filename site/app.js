@@ -1276,7 +1276,16 @@ function renderTemplatesView() {
     const cat = catMap.get(rec.category_id);
 
     const card = node('article', `recurring-card${enabled ? '' : ' disabled'}`);
+    card.draggable = true;
+    card.dataset.recurringId = rec.id;
+
     const top = node('div', 'recurring-top');
+    const topLeft = node('div', 'recurring-top-left');
+    const handle = node('span', 'drag-handle', '⋮⋮');
+    handle.title = '拖拽调整模板顺序';
+    handle.setAttribute('aria-label', '拖拽调整模板顺序');
+    topLeft.appendChild(handle);
+
     const info = node('div');
     info.appendChild(node('strong', '', rec.name));
     const sub = [
@@ -1285,7 +1294,8 @@ function renderTemplatesView() {
       rec.kind === 'transfer' ? `${acc?.name || ''} → ${toAcc?.name || ''}` : (acc?.name || ''),
     ].filter(Boolean).join(' · ');
     info.appendChild(node('div', 'panel-sub', sub));
-    top.appendChild(info);
+    topLeft.appendChild(info);
+    top.appendChild(topLeft);
 
     const amtCls = rec.kind === 'income' ? 'amount-income' : rec.kind === 'transfer' ? 'amount-transfer' : 'amount-expense';
     const amtText = Number(rec.amount) > 0 ? formatMoney(rec.amount, rec.currency) : '按实填写';
@@ -1324,6 +1334,118 @@ function renderTemplatesView() {
     card.appendChild(actions);
     container.appendChild(card);
   }
+
+  wireTemplateListDrag(container);
+}
+
+function wireTemplateListDrag(container) {
+  if (container.dataset.dragWired) return;
+  container.dataset.dragWired = '1';
+
+  let draggedCard = null;
+  let initialOrder = '';
+
+  const snapshotOrder = () => [...container.querySelectorAll('.recurring-card')].map((c) => c.dataset.recurringId).join(',');
+
+  // Desktop HTML5 Drag & Drop
+  container.addEventListener('dragstart', (e) => {
+    const card = e.target.closest('.recurring-card');
+    if (!card || !container.contains(card)) return;
+    draggedCard = card;
+    initialOrder = snapshotOrder();
+    card.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', card.dataset.recurringId || '');
+    }
+  });
+
+  container.addEventListener('dragover', (e) => {
+    if (!draggedCard) return;
+    e.preventDefault();
+    const target = e.target.closest('.recurring-card');
+    if (!target || target === draggedCard || !container.contains(target)) return;
+    container.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
+    target.classList.add('drag-over');
+    const rect = target.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2 || e.clientX > rect.left + rect.width / 2;
+    container.insertBefore(draggedCard, after ? target.nextSibling : target);
+  });
+
+  container.addEventListener('dragend', () => {
+    if (!draggedCard) return;
+    draggedCard.classList.remove('dragging');
+    container.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
+    const nextOrder = snapshotOrder();
+    draggedCard = null;
+    if (nextOrder && nextOrder !== initialOrder) {
+      persistTemplateOrder(container);
+    }
+  });
+
+  // Touch / Mobile Pointer Drag on handle
+  container.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const handle = e.target.closest('.drag-handle');
+    if (!handle) return;
+    const card = handle.closest('.recurring-card');
+    if (!card || !container.contains(card)) return;
+    e.preventDefault();
+    draggedCard = card;
+    initialOrder = snapshotOrder();
+    card.classList.add('dragging');
+    handle.setPointerCapture?.(e.pointerId);
+
+    const onMove = (ev) => {
+      if (!draggedCard) return;
+      const elAtPoint = document.elementFromPoint(ev.clientX, ev.clientY);
+      const target = elAtPoint?.closest?.('.recurring-card');
+      if (!target || target === draggedCard || !container.contains(target)) return;
+      const rect = target.getBoundingClientRect();
+      const after = ev.clientY > rect.top + rect.height / 2;
+      container.insertBefore(draggedCard, after ? target.nextSibling : target);
+    };
+
+    const onEnd = () => {
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onEnd);
+      handle.removeEventListener('pointercancel', onEnd);
+      if (!draggedCard) return;
+      draggedCard.classList.remove('dragging');
+      const nextOrder = snapshotOrder();
+      draggedCard = null;
+      if (nextOrder && nextOrder !== initialOrder) {
+        persistTemplateOrder(container);
+      }
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onEnd);
+    handle.addEventListener('pointercancel', onEnd);
+  });
+}
+
+async function persistTemplateOrder(container) {
+  const orderedIds = [...container.querySelectorAll('.recurring-card')]
+    .map((c) => c.dataset.recurringId)
+    .filter(Boolean);
+  if (orderedIds.length < 2) return;
+
+  const nowIso = new Date().toISOString();
+  await updateFinanceConfig(
+    (cfg) => {
+      const list = cfg.recurring || [];
+      orderedIds.forEach((id, idx) => {
+        const rec = list.find((r) => r.id === id);
+        if (rec) {
+          rec.sort_order = idx + 1;
+          rec.updated_at = nowIso;
+        }
+      });
+    },
+    'feat(finance): reorder templates via drag-and-drop',
+    '模板顺序已保存',
+  );
 }
 
 // ============================================================================
