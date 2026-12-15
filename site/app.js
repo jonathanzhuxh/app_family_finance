@@ -1727,6 +1727,15 @@ async function saveAccountForm(e) {
     return;
   }
 
+  const dup = (state.config.accounts || []).find(
+    (a) => a.id !== state.editingAccountId && !Number(a.archived) && a.name.trim() === name,
+  );
+  if (dup) {
+    errEl.textContent = `已存在同名账户「${name}」，请勿重复创建。`;
+    errEl.classList.remove('hidden');
+    return;
+  }
+
   const rawBalText = el('accBalance').value.trim();
   let targetBalance = null;
   if (rawBalText !== '') {
@@ -2023,7 +2032,9 @@ function openRecurringDialog(rec = null) {
   el('recurringFormError').classList.add('hidden');
   el('recDeleteBtn').classList.toggle('hidden', !rec);
 
-  const accs = (state.config.accounts || []).filter((a) => !Number(a.archived));
+  const accs = (state.config.accounts || [])
+    .filter((a) => !Number(a.archived))
+    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
   const accSel = el('recAccount');
   const toSel = el('recToAccount');
   accSel.textContent = '';
