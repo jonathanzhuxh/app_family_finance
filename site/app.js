@@ -1862,6 +1862,19 @@ async function deleteAccount() {
   if (ok) el('accountDialog').close();
 }
 
+function syncCategoryGroupSuggestions() {
+  const kind = el('catKind').value;
+  const dl = el('catGroupSuggestions');
+  dl.textContent = '';
+  const groups = new Set(
+    (state.config.categories || [])
+      .filter((c) => c.kind === kind)
+      .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))
+      .map((c) => c.group_name),
+  );
+  for (const g of groups) dl.appendChild(new Option(g, g));
+}
+
 function openCategoryDialog(cat = null, preset = {}) {
   state.editingCategoryId = cat ? cat.id : null;
   el('categoryDialogTitle').textContent = cat ? '编辑分类' : '新增分类';
@@ -1872,10 +1885,7 @@ function openCategoryDialog(cat = null, preset = {}) {
   el('catArchived').checked = Boolean(Number(cat?.archived || 0));
   el('catArchivedWrap').classList.toggle('hidden', !cat);
 
-  const dl = el('catGroupSuggestions');
-  dl.textContent = '';
-  const groups = new Set((state.config.categories || []).map((c) => c.group_name));
-  for (const g of groups) dl.appendChild(new Option(g, g));
+  syncCategoryGroupSuggestions();
   el('categoryDialog').showModal();
 }
 
@@ -2392,6 +2402,7 @@ function bindEvents() {
   });
   el('accountForm').addEventListener('submit', saveAccountForm);
   el('accDeleteBtn').addEventListener('click', deleteAccount);
+  el('catKind').addEventListener('change', syncCategoryGroupSuggestions);
   el('categoryForm').addEventListener('submit', saveCategoryForm);
   el('budgetScopeType').addEventListener('change', syncBudgetScopeUi);
   el('budgetForm').addEventListener('submit', saveBudgetForm);
