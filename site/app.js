@@ -6,16 +6,16 @@ import {
   loadSqlJs,
   parseJsonl,
   queryRows,
-} from '/family/family-db.js?v=1';
+} from '/family/family-db.js?v=2';
 import {
   ACCOUNT_TYPE_MAP,
   ACCOUNT_TYPES,
   TX_KIND_LABELS,
+  buildCategoryMatrix,
   buildFxMap,
   buildTrendSeries,
   evaluateBudgets,
   formatMoney,
-  isRecurringPostedInMonth,
   ledgerShardPath,
   makeId,
   nowTimeHm,
@@ -24,7 +24,8 @@ import {
   toSgd,
   todayIsoDate,
   transactionsToCsv,
-} from './finance-model.js?v=1';
+  txToSgd,
+} from './finance-model.js?v=2';
 
 const el = (id) => document.getElementById(id);
 
@@ -53,6 +54,8 @@ const state = {
   reportMode: 'month',
   reportMonth: currentYm,
   reportYear: currentYm.slice(0, 4),
+  matrixKind: 'expense',
+  budgetMonth: currentYm,
   settingsCatKind: 'expense',
   editingTxId: null,
   txKind: 'expense',
@@ -208,8 +211,9 @@ function switchTab(tab) {
     const active = btn.dataset.tab === tab;
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-selected', String(active));
+    if (active) btn.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
   });
-  ['ledger', 'accounts', 'reports', 'recurring', 'settings'].forEach((name) => {
+  ['ledger', 'accounts', 'trends', 'budgets', 'categories', 'templates', 'settings'].forEach((name) => {
     el(`view-${name}`).classList.toggle('hidden', name !== tab);
   });
   renderAll();
@@ -218,11 +222,12 @@ function switchTab(tab) {
 function renderAll() {
   if (!state.config || !state.db) return;
   populateFilterSelects();
-  renderRecurringDueBadge();
   if (state.activeTab === 'ledger') renderLedgerView();
   if (state.activeTab === 'accounts') renderAccountsView();
-  if (state.activeTab === 'reports') renderReportsView();
-  if (state.activeTab === 'recurring') renderRecurringView();
+  if (state.activeTab === 'trends') renderTrendsView();
+  if (state.activeTab === 'budgets') renderBudgetsView();
+  if (state.activeTab === 'categories') renderCategoriesView();
+  if (state.activeTab === 'templates') renderTemplatesView();
   if (state.activeTab === 'settings') renderSettingsView();
 }
 
@@ -248,15 +253,6 @@ function populateFilterSelects() {
   catSel.value = prevCat;
 }
 
-function renderRecurringDueBadge() {
-  const txs = getAllTransactions();
-  const enabled = (state.config.recurring || []).filter((r) => Number(r.enabled ?? 1));
-  const dueCount = enabled.filter((r) => !isRecurringPostedInMonth(r, txs, currentYm)).length;
-  const badge = el('recurringDueBadge');
-  badge.textContent = String(dueCount);
-  badge.classList.toggle('hidden', dueCount === 0);
-}
-
 // ============================================================================
 // View 1: Ledger
 // ============================================================================
@@ -279,7 +275,7 @@ function renderLedgerView() {
   let incomeSgd = 0;
   const monthBudgetExpenses = [];
   for (const tx of periodTxs) {
-    const sgd = toSgd(tx.amount, tx.currency, fxMap);
+    const sgd = txToSgd(tx, fxMap);
     if (tx.kind === 'expense' && Number(tx.include_in_stats)) expenseSgd += sgd;
     if (tx.kind === 'income' && Number(tx.include_in_stats)) incomeSgd += sgd;
     if (tx.kind === 'expense' && Number(tx.include_in_budget)) {
@@ -358,7 +354,7 @@ function renderLedgerView() {
     let dayExp = 0;
     let dayInc = 0;
     for (const tx of list) {
-      const sgd = toSgd(tx.amount, tx.currency, fxMap);
+      const sgd = txToSgd(tx, fxMap);
       if (tx.kind === 'expense' && Number(tx.include_in_stats)) dayExp += sgd;
       if (tx.kind === 'income' && Number(tx.include_in_stats)) dayInc += sgd;
     }
@@ -428,7 +424,7 @@ function renderLedgerView() {
       if (tx.kind === 'transfer' && tx.to_currency && tx.to_currency !== tx.currency && tx.to_amount != null) {
         amountCol.appendChild(node('span', 'tx-amount-sub', `→ ${formatMoney(tx.to_amount, tx.to_currency)}`));
       } else if (String(tx.currency).toUpperCase() !== 'SGD') {
-        const sgd = toSgd(tx.amount, tx.currency, fxMap);
+        const sgd = txToSgd(tx, fxMap);
         amountCol.appendChild(node('span', 'tx-amount-sub', `≈ ${formatMoney(sgd, 'SGD')}`));
       }
       row.appendChild(amountCol);
@@ -539,15 +535,18 @@ function renderAccountsView() {
 }
 
 // ============================================================================
-// View 3: Reports & Budgets
+// View 3: Trends Analysis (KPI + Breakdown + Monthly Trend + Category Matrix)
 // ============================================================================
 
-function renderReportsView() {
+function renderTrendsView() {
   const isYear = state.reportMode === 'year';
   const period = isYear ? state.reportYear : state.reportMonth;
   el('reportPeriodLabel').textContent = isYear ? `${period} 年` : period;
   document.querySelectorAll('[data-report-mode]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.reportMode === state.reportMode);
+  });
+  document.querySelectorAll('[data-matrix-kind]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.matrixKind === state.matrixKind);
   });
 
   const fxMap = getFxMap();
@@ -559,10 +558,9 @@ function renderReportsView() {
   let incTotal = 0;
   const catTotals = new Map();
   const memberTotals = { Z: { amount: 0, count: 0 }, S: { amount: 0, count: 0 }, import: { amount: 0, count: 0 } };
-  const monthBudgetExpenses = [];
 
   for (const tx of periodTxs) {
-    const sgd = toSgd(tx.amount, tx.currency, fxMap);
+    const sgd = txToSgd(tx, fxMap);
     if (tx.kind === 'income') {
       incTotal += sgd;
     } else if (tx.kind === 'expense') {
@@ -572,13 +570,6 @@ function renderReportsView() {
       const mKey = memberTotals[tx.created_by] ? tx.created_by : 'import';
       memberTotals[mKey].amount += sgd;
       memberTotals[mKey].count += 1;
-    }
-  }
-  if (!isYear) {
-    for (const tx of allTxs) {
-      if (tx.kind === 'expense' && Number(tx.include_in_budget) && String(tx.tx_date || '').startsWith(period)) {
-        monthBudgetExpenses.push({ ...tx, amount_sgd: toSgd(tx.amount, tx.currency, fxMap) });
-      }
     }
   }
 
@@ -628,7 +619,7 @@ function renderReportsView() {
     }
   }
 
-  // Trend chart
+  // Overall income/expense trend chart
   el('reportTrendTitle').textContent = isYear ? `${period} 年各月收支趋势（SGD）` : '近 6 个月收支趋势（SGD）';
   const trendBox = el('reportTrendChart');
   trendBox.textContent = '';
@@ -649,6 +640,13 @@ function renderReportsView() {
     trendBox.appendChild(col);
   }
 
+  // Category × Month comparison matrix
+  const matrixKindLabel = state.matrixKind === 'income' ? '收入' : '支出';
+  el('matrixTitle').textContent = isYear
+    ? `${period} 年${matrixKindLabel}分类月度对比矩阵（SGD）`
+    : `近 6 个月${matrixKindLabel}分类月度对比矩阵（SGD）`;
+  renderCategoryMatrix(allTxs, catMap, fxMap, series, state.matrixKind);
+
   // Member split
   const splitBox = el('reportMemberSplit');
   splitBox.textContent = '';
@@ -662,73 +660,228 @@ function renderReportsView() {
     card.appendChild(node('div', 'panel-sub', `${info.count} 笔 · 占总支出 ${share}`));
     splitBox.appendChild(card);
   }
+}
 
-  // Budgets section (monthly only)
-  const budgetSec = el('budgetSection');
-  budgetSec.classList.toggle('hidden', isYear);
-  if (!isYear) {
-    el('budgetPeriodHint').textContent = `${period} 预算进度（当月专属预算优先于默认预算）`;
-    const listBox = el('budgetList');
-    listBox.textContent = '';
-    const evaluated = evaluateBudgets(state.config.budgets || [], monthBudgetExpenses, period, catMap);
-    if (!evaluated.length) {
-      listBox.appendChild(node('div', 'empty-state', '尚未设置月度预算，点击右上角「+ 设置预算」即可添加。'));
-    } else {
-      for (const b of evaluated) {
-        const item = node('div', 'budget-item');
-        const top = node('div', 'budget-item-top');
-        const left = node('div');
-        left.appendChild(node('strong', '', b.label));
-        left.appendChild(node('span', 'panel-sub', b.year_month === 'default' ? ' · 每月默认' : ` · ${b.year_month} 专属`));
-        top.appendChild(left);
-        const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
-        editBtn.type = 'button';
-        editBtn.addEventListener('click', () => openBudgetDialog(b));
-        top.appendChild(editBtn);
-        item.appendChild(top);
+function renderCategoryMatrix(allTxs, catMap, fxMap, months, kind) {
+  const box = el('reportCategoryMatrix');
+  box.textContent = '';
+  const matrix = buildCategoryMatrix(allTxs, catMap, fxMap, months, kind);
+  if (!matrix.rows.length) {
+    box.appendChild(node('div', 'empty-state', `该周期内暂无计入报表的${kind === 'income' ? '收入' : '支出'}数据。`));
+    return;
+  }
 
-        const pct = Math.round(b.ratio * 100);
-        const remText = b.remaining >= 0
-          ? `剩余 ${formatMoney(b.remaining, 'SGD')}`
-          : `超支 ${formatMoney(Math.abs(b.remaining), 'SGD')}`;
-        item.appendChild(node('div', 'budget-banner-meta', `已用 ${formatMoney(b.spent, 'SGD')} / 限额 ${formatMoney(b.amount_sgd, 'SGD')}（${pct}% · ${remText}）`));
+  const fmtCell = (val) => (val === 0 ? '—' : Number(val).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }));
 
-        const track = node('div', 'progress-track');
-        const fill = node('div', `progress-fill ${b.status === 'over' ? 'over' : b.status === 'warn' ? 'warn' : ''}`);
-        fill.style.width = `${Math.min(100, pct)}%`;
-        track.appendChild(fill);
-        item.appendChild(track);
-        listBox.appendChild(item);
-      }
+  const table = node('table', 'matrix-table');
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  headRow.appendChild(node('th', '', kind === 'income' ? '收入大类' : '支出大类'));
+  for (const m of matrix.months) {
+    headRow.appendChild(node('th', '', m.label));
+  }
+  headRow.appendChild(node('th', 'matrix-total-col', '周期合计'));
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for (const row of matrix.rows) {
+    const tr = node('tr', row.isFixed ? 'matrix-row-fixed' : '');
+    const nameTd = document.createElement('td');
+    nameTd.textContent = row.group;
+    if (row.isFixed) nameTd.appendChild(node('span', 'matrix-tag', '固定'));
+    tr.appendChild(nameTd);
+    for (const v of row.values) {
+      const td = node('td', v === 0 ? 'matrix-zero' : '', fmtCell(v));
+      if (v !== 0) td.title = formatMoney(v, 'SGD');
+      tr.appendChild(td);
     }
+    const totTd = node('td', 'matrix-total-col', fmtCell(row.total));
+    totTd.title = formatMoney(row.total, 'SGD');
+    tr.appendChild(totTd);
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+
+  const tfoot = document.createElement('tfoot');
+  const sumTr = document.createElement('tr');
+  sumTr.appendChild(node('td', '', kind === 'income' ? '全部收入合计' : '全部支出合计'));
+  for (const v of matrix.totals) {
+    const td = node('td', '', fmtCell(v));
+    td.title = formatMoney(v, 'SGD');
+    sumTr.appendChild(td);
+  }
+  const grandTd = node('td', 'matrix-total-col', fmtCell(matrix.grandTotal));
+  grandTd.title = formatMoney(matrix.grandTotal, 'SGD');
+  sumTr.appendChild(grandTd);
+  tfoot.appendChild(sumTr);
+
+  if (kind === 'expense' && matrix.hasFixed) {
+    const nfTr = node('tr', 'matrix-row-nonfixed');
+    nfTr.appendChild(node('td', '', '不含固定开支'));
+    for (const v of matrix.nonFixedTotals) {
+      const td = node('td', '', fmtCell(v));
+      td.title = formatMoney(v, 'SGD');
+      nfTr.appendChild(td);
+    }
+    const nfGrand = node('td', 'matrix-total-col', fmtCell(matrix.nonFixedGrandTotal));
+    nfGrand.title = formatMoney(matrix.nonFixedGrandTotal, 'SGD');
+    nfTr.appendChild(nfGrand);
+    tfoot.appendChild(nfTr);
+  }
+
+  table.appendChild(tfoot);
+  box.appendChild(table);
+}
+
+// ============================================================================
+// View 4: Budgets Management
+// ============================================================================
+
+function renderBudgetsView() {
+  const period = state.budgetMonth;
+  el('budgetMonthLabel').textContent = period;
+  el('budgetPeriodHint').textContent = `${period} 预算进度（当月专属预算优先于每月默认预算）`;
+
+  const fxMap = getFxMap();
+  const catMap = getCategoryMap();
+  const allTxs = getAllTransactions();
+  const monthBudgetExpenses = [];
+  for (const tx of allTxs) {
+    if (tx.kind === 'expense' && Number(tx.include_in_budget) && String(tx.tx_date || '').startsWith(period)) {
+      monthBudgetExpenses.push({ ...tx, amount_sgd: txToSgd(tx, fxMap) });
+    }
+  }
+
+  const listBox = el('budgetList');
+  listBox.textContent = '';
+  const evaluated = evaluateBudgets(state.config.budgets || [], monthBudgetExpenses, period, catMap);
+  if (!evaluated.length) {
+    listBox.appendChild(node('div', 'empty-state', '尚未设置月度预算，点击右上角「+ 设置预算」即可添加。'));
+    return;
+  }
+
+  for (const b of evaluated) {
+    const item = node('div', 'budget-item');
+    const top = node('div', 'budget-item-top');
+    const left = node('div');
+    left.appendChild(node('strong', '', b.label));
+    left.appendChild(node('span', 'panel-sub', b.year_month === 'default' ? ' · 每月默认' : ` · ${b.year_month} 专属`));
+    top.appendChild(left);
+    const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
+    editBtn.type = 'button';
+    editBtn.addEventListener('click', () => openBudgetDialog(b));
+    top.appendChild(editBtn);
+    item.appendChild(top);
+
+    const pct = Math.round(b.ratio * 100);
+    const remText = b.remaining >= 0
+      ? `剩余 ${formatMoney(b.remaining, 'SGD')}`
+      : `超支 ${formatMoney(Math.abs(b.remaining), 'SGD')}`;
+    item.appendChild(node('div', 'budget-banner-meta', `已用 ${formatMoney(b.spent, 'SGD')} / 限额 ${formatMoney(b.amount_sgd, 'SGD')}（${pct}% · ${remText}）`));
+
+    const track = node('div', 'progress-track');
+    const fill = node('div', `progress-fill ${b.status === 'over' ? 'over' : b.status === 'warn' ? 'warn' : ''}`);
+    fill.style.width = `${Math.min(100, pct)}%`;
+    track.appendChild(fill);
+    item.appendChild(track);
+    listBox.appendChild(item);
   }
 }
 
 // ============================================================================
-// View 4: Recurring Templates
+// View 5: Categories Management (Tree Structure)
 // ============================================================================
 
-function renderRecurringView() {
-  const list = [...(state.config.recurring || [])].sort((a, b) => (a.day_of_month || 1) - (b.day_of_month || 1));
-  const txs = getAllTransactions();
+function renderCategoriesView() {
+  document.querySelectorAll('[data-cat-kind]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.catKind === state.settingsCatKind);
+  });
+
+  const catBox = el('categoryManageList');
+  catBox.textContent = '';
+  const cats = (state.config.categories || [])
+    .filter((c) => c.kind === state.settingsCatKind)
+    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+
+  const groups = new Map();
+  for (const c of cats) {
+    const g = c.group_name || '其他';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(c);
+  }
+
+  const activeCount = cats.filter((c) => !Number(c.archived)).length;
+  el('catTreeStats').textContent = `${groups.size} 个大类 · ${activeCount} 个启用子类`;
+
+  if (!groups.size) {
+    catBox.appendChild(node('div', 'empty-state', '暂无分类，点击右上角「+ 新增分类」开始创建。'));
+    return;
+  }
+
+  for (const [groupName, children] of groups.entries()) {
+    const details = document.createElement('details');
+    details.className = 'cat-tree-group';
+    details.open = true;
+
+    const summary = document.createElement('summary');
+    summary.className = 'cat-tree-summary';
+
+    const left = node('div', 'cat-tree-head-left');
+    left.appendChild(node('span', 'cat-tree-chevron', '▸'));
+    left.appendChild(node('span', 'cat-tree-group-name', groupName));
+    left.appendChild(node('span', 'cat-tree-count', `${children.length} 项`));
+    summary.appendChild(left);
+
+    const addSubBtn = node('button', 'btn-ghost btn-sm', '+ 添加子类');
+    addSubBtn.type = 'button';
+    addSubBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openCategoryDialog(null, { kind: state.settingsCatKind, group_name: groupName });
+    });
+    summary.appendChild(addSubBtn);
+    details.appendChild(summary);
+
+    const childrenBox = node('div', 'cat-tree-children');
+    for (const c of children) {
+      const archived = Boolean(Number(c.archived));
+      const row = node('div', `cat-tree-node${archived ? ' archived' : ''}`);
+      const nodeLeft = node('div', 'cat-tree-node-left');
+      nodeLeft.appendChild(node('span', 'cat-tree-leaf-name', c.name));
+      if (archived) nodeLeft.appendChild(node('span', 'tx-badge tx-badge-muted', '已归档'));
+      row.appendChild(nodeLeft);
+
+      const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
+      editBtn.type = 'button';
+      editBtn.addEventListener('click', () => openCategoryDialog(c));
+      row.appendChild(editBtn);
+      childrenBox.appendChild(row);
+    }
+
+    details.appendChild(childrenBox);
+    catBox.appendChild(details);
+  }
+}
+
+// ============================================================================
+// View 6: Manual Templates Management
+// ============================================================================
+
+function renderTemplatesView() {
+  const list = [...(state.config.recurring || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
   const accMap = getAccountMap();
   const catMap = getCategoryMap();
-
-  const pendingEnabled = list.filter((r) => Number(r.enabled ?? 1) && !isRecurringPostedInMonth(r, txs, currentYm));
-  const postAllBtn = el('postAllRecurringBtn');
-  postAllBtn.classList.toggle('hidden', pendingEnabled.length === 0);
-  postAllBtn.textContent = `一键入账本月待录（${pendingEnabled.length}）`;
 
   const container = el('recurringList');
   container.textContent = '';
   if (!list.length) {
-    container.appendChild(node('div', 'empty-state', '尚未配置固定收支模板。可将房租、水电煤、订阅、工资添加到此，每月一键入账。'));
+    container.appendChild(node('div', 'empty-state', '尚未配置记账模板。可将常用的房租、水电煤、订餐、订阅、工资添加到此，需要时手动点击即可带出预填记账框。'));
     return;
   }
 
   for (const rec of list) {
     const enabled = Number(rec.enabled ?? 1) === 1;
-    const posted = isRecurringPostedInMonth(rec, txs, currentYm);
     const acc = accMap.get(rec.account_id);
     const toAcc = accMap.get(rec.to_account_id);
     const cat = catMap.get(rec.category_id);
@@ -738,7 +891,6 @@ function renderRecurringView() {
     const info = node('div');
     info.appendChild(node('strong', '', rec.name));
     const sub = [
-      `每月 ${rec.day_of_month || 1} 日`,
       TX_KIND_LABELS[rec.kind] || rec.kind,
       cat ? `${cat.group_name}/${cat.name}` : '',
       rec.kind === 'transfer' ? `${acc?.name || ''} → ${toAcc?.name || ''}` : (acc?.name || ''),
@@ -750,18 +902,29 @@ function renderRecurringView() {
     top.appendChild(node('strong', `tx-amount ${amtCls}`, formatMoney(rec.amount, rec.currency)));
     card.appendChild(top);
 
-    const badges = node('div', 'tx-title-line');
-    if (!enabled) badges.appendChild(node('span', 'tx-badge tx-badge-muted', '已停用'));
-    else if (posted) badges.appendChild(node('span', 'tx-badge tx-badge-z', `${currentYm} 已入账`));
-    else badges.appendChild(node('span', 'tx-badge tx-badge-s', `${currentYm} 待入账`));
-    if (rec.note) badges.appendChild(node('span', 'panel-sub', rec.note));
-    card.appendChild(badges);
+    if (!enabled || rec.note) {
+      const badges = node('div', 'tx-title-line');
+      if (!enabled) badges.appendChild(node('span', 'tx-badge tx-badge-muted', '已停用'));
+      if (rec.note) badges.appendChild(node('span', 'panel-sub', rec.note));
+      card.appendChild(badges);
+    }
 
     const actions = node('div', 'recurring-actions');
-    const postBtn = node('button', posted ? 'btn-secondary btn-sm' : 'btn-primary btn-sm', posted ? '再次入账' : '本月入账');
-    postBtn.type = 'button';
-    postBtn.addEventListener('click', () => postRecurringItems([rec]));
-    actions.appendChild(postBtn);
+    const useBtn = node('button', 'btn-primary btn-sm', '使用模板记账');
+    useBtn.type = 'button';
+    useBtn.addEventListener('click', () => {
+      openTxDialog(null, {
+        templateName: rec.name,
+        kind: rec.kind,
+        accountId: rec.account_id,
+        toAccountId: rec.to_account_id || '',
+        categoryId: rec.category_id || '',
+        amount: rec.amount,
+        toAmount: rec.to_amount,
+        note: rec.note || rec.name,
+      });
+    });
+    actions.appendChild(useBtn);
 
     const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
     editBtn.type = 'button';
@@ -773,71 +936,20 @@ function renderRecurringView() {
   }
 }
 
-async function postRecurringItems(items) {
-  if (!items.length) return;
-  const nowIso = new Date().toISOString();
-  const timeStr = nowTimeHm();
-  const eventsByShard = new Map();
-
-  for (const rec of items) {
-    const day = String(Math.min(28, Math.max(1, Number(rec.day_of_month || 1)))).padStart(2, '0');
-    const txDate = `${currentYm}-${day}`;
-    const tag = `[固定:${rec.name}]`;
-    const note = rec.note ? `${rec.note} ${tag}` : tag;
-    const ev = {
-      op: 'upsert',
-      id: makeId('tx'),
-      tx_date: txDate,
-      tx_time: timeStr,
-      kind: rec.kind,
-      category_id: rec.kind === 'transfer' ? null : (rec.category_id || null),
-      account_id: rec.account_id,
-      to_account_id: rec.kind === 'transfer' ? (rec.to_account_id || null) : null,
-      amount: Number(rec.amount),
-      currency: rec.currency || 'SGD',
-      to_amount: rec.kind === 'transfer' && rec.to_amount != null ? Number(rec.to_amount) : null,
-      to_currency: rec.kind === 'transfer' ? (rec.to_currency || null) : null,
-      note,
-      created_by: state.member,
-      include_in_stats: 1,
-      include_in_budget: 1,
-      updated_at: nowIso,
-      updated_by: state.member,
-    };
-    const shard = ledgerShardPath(txDate, state.member);
-    const arr = eventsByShard.get(shard) || [];
-    arr.push(ev);
-    eventsByShard.set(shard, arr);
-  }
-
-  try {
-    setSyncStatus('syncing', '入账中…');
-    for (const [shard, evs] of eventsByShard.entries()) {
-      await state.store.upsertShardEvents(
-        shard,
-        evs,
-        `feat(finance): ${state.member} post ${evs.length} recurring transaction(s)`,
-        (r) => r.id,
-      );
-      state.events.push(...evs);
-    }
-    rehydrateDb();
-    renderAll();
-    setSyncStatus('ok', `已同步 ${nowTimeHm()}`);
-    showToast(`已成功入账 ${items.length} 笔固定收支`);
-  } catch (err) {
-    setSyncStatus('error', '入账失败');
-    showToast(err.message || '固定收支入账失败', true);
-  }
-}
-
 // ============================================================================
-// View 5: Settings & Backup Export
+// View 7: Other Settings & Backup Export
 // ============================================================================
 
 function renderSettingsView() {
   const txs = getAllTransactions();
   el('dbStatsHint').textContent = `当前 SQLite 含 ${(state.config.accounts || []).length} 个账户、${(state.config.categories || []).length} 个分类、${txs.length} 笔流水`;
+
+  // FX auto-update meta hint
+  const fxSource = state.config.meta?.fx_source;
+  const fxUpdated = state.config.meta?.fx_auto_updated_at;
+  if (fxSource && fxUpdated) {
+    el('fxAutoMetaHint').textContent = `最近自动更新：${fxUpdated.slice(0, 10)}（来源 ${fxSource}）。净资产按每日最新汇率折算，单笔交易记账后永久锁定当日汇率。`;
+  }
 
   // FX rates
   const fxList = el('fxList');
@@ -853,6 +965,9 @@ function renderSettingsView() {
     input.dataset.fxCurrency = fx.currency;
     if (fx.currency === 'SGD') input.disabled = true;
     row.appendChild(input);
+    if (fx.updated_at && fx.currency !== 'SGD') {
+      row.appendChild(node('span', 'fx-updated-tag', String(fx.updated_at).slice(0, 10)));
+    }
     fxList.appendChild(row);
   }
 
@@ -870,45 +985,6 @@ function renderSettingsView() {
     chip.appendChild(del);
     qnBox.appendChild(chip);
   }
-
-  // Categories
-  document.querySelectorAll('[data-cat-kind]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.catKind === state.settingsCatKind);
-  });
-  const catBox = el('categoryManageList');
-  catBox.textContent = '';
-  const cats = (state.config.categories || [])
-    .filter((c) => c.kind === state.settingsCatKind)
-    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
-  for (const c of cats) {
-    const row = node('div', 'manage-row');
-    const left = node('div');
-    left.appendChild(node('strong', '', `${c.group_name} · ${c.name}`));
-    if (Number(c.archived)) left.appendChild(node('span', 'tx-badge tx-badge-muted', ' 已归档'));
-    row.appendChild(left);
-    const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
-    editBtn.type = 'button';
-    editBtn.addEventListener('click', () => openCategoryDialog(c));
-    row.appendChild(editBtn);
-    catBox.appendChild(row);
-  }
-
-  // Accounts
-  const accBox = el('accountManageList');
-  accBox.textContent = '';
-  const accs = [...(state.config.accounts || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
-  for (const a of accs) {
-    const row = node('div', 'manage-row');
-    const left = node('div');
-    left.appendChild(node('strong', '', a.name));
-    left.appendChild(node('div', 'panel-sub', `${a.owner} · ${ACCOUNT_TYPE_MAP.get(a.account_type) || a.account_type} · ${a.currency}${Number(a.archived) ? ' · 已归档' : ''}`));
-    row.appendChild(left);
-    const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
-    editBtn.type = 'button';
-    editBtn.addEventListener('click', () => openAccountDialog(a));
-    row.appendChild(editBtn);
-    accBox.appendChild(row);
-  }
 }
 
 // ============================================================================
@@ -919,7 +995,9 @@ function openTxDialog(tx = null, preset = {}) {
   state.editingTxId = tx ? tx.id : null;
   state.txKind = tx ? tx.kind : (preset.kind || 'expense');
 
-  el('txDialogTitle').textContent = tx ? '编辑流水' : '记一笔';
+  el('txDialogTitle').textContent = tx
+    ? '编辑流水'
+    : (preset.templateName ? `模板记账 · ${preset.templateName}` : '记一笔');
   el('txFormError').classList.add('hidden');
   el('txDeleteBtn').classList.toggle('hidden', !tx);
   el('txSaveContinueBtn').classList.toggle('hidden', Boolean(tx));
@@ -943,20 +1021,24 @@ function openTxDialog(tx = null, preset = {}) {
   accSel.value = defaultAcc;
   if (tx?.to_account_id) {
     toAccSel.value = tx.to_account_id;
+  } else if (preset.toAccountId) {
+    toAccSel.value = preset.toAccountId;
   } else if (activeAccounts.length > 1) {
     toAccSel.value = activeAccounts.find((a) => a.id !== defaultAcc)?.id || activeAccounts[0].id;
   }
 
-  el('txAmount').value = tx ? String(tx.amount) : '';
-  el('txToAmount').value = tx && tx.to_amount != null ? String(tx.to_amount) : '';
+  el('txAmount').value = tx ? String(tx.amount) : (preset.amount != null ? String(preset.amount) : '');
+  el('txToAmount').value = tx && tx.to_amount != null
+    ? String(tx.to_amount)
+    : (preset.toAmount != null ? String(preset.toAmount) : '');
   el('txDate').value = tx ? tx.tx_date : todayIsoDate();
   const timeVal = tx ? (tx.tx_time || '00:00') : nowTimeHm();
   el('txTime').value = timeVal;
   el('txTimeAlt').value = timeVal;
-  el('txNote').value = tx ? (tx.note || '') : '';
+  el('txNote').value = tx ? (tx.note || '') : (preset.note || '');
   el('txIncludeStats').checked = tx ? Boolean(Number(tx.include_in_stats)) : true;
   el('txIncludeBudget').checked = tx ? Boolean(Number(tx.include_in_budget)) : true;
-  el('txCategoryId').value = tx?.category_id || '';
+  el('txCategoryId').value = tx?.category_id || preset.categoryId || '';
 
   renderQuickNoteChips();
   syncTxKindUi();
@@ -1120,6 +1202,13 @@ async function saveTransaction({ keepOpen = false } = {}) {
   const existing = state.editingTxId
     ? getAllTransactions().find((t) => t.id === state.editingTxId)
     : null;
+  const fxMap = getFxMap();
+  const currencyCode = String(fromAcc.currency || 'SGD').toUpperCase();
+  const existingRate = Number(existing?.fx_rate_to_sgd);
+  const lockedFxRate = existing && String(existing.currency || '').toUpperCase() === currencyCode
+    && Number.isFinite(existingRate) && existingRate > 0
+    ? existingRate
+    : (fxMap.get(currencyCode) ?? 1.0);
 
   const event = {
     op: 'upsert',
@@ -1132,6 +1221,7 @@ async function saveTransaction({ keepOpen = false } = {}) {
     to_account_id: toAccountId,
     amount: Math.round(rawAmount * 100) / 100,
     currency: fromAcc.currency,
+    fx_rate_to_sgd: lockedFxRate,
     to_amount: toAmount,
     to_currency: toCurrency,
     note: el('txNote').value.trim(),
@@ -1291,12 +1381,12 @@ async function saveAccountForm(e) {
   if (ok) el('accountDialog').close();
 }
 
-function openCategoryDialog(cat = null) {
+function openCategoryDialog(cat = null, preset = {}) {
   state.editingCategoryId = cat ? cat.id : null;
   el('categoryDialogTitle').textContent = cat ? '编辑分类' : '新增分类';
   el('categoryFormError').classList.add('hidden');
-  el('catKind').value = cat?.kind || state.settingsCatKind;
-  el('catGroupName').value = cat?.group_name || '';
+  el('catKind').value = cat?.kind || preset.kind || state.settingsCatKind;
+  el('catGroupName').value = cat?.group_name || preset.group_name || '';
   el('catName').value = cat?.name || '';
   el('catSortOrder').value = String(cat?.sort_order ?? 80);
   el('catArchived').checked = Boolean(Number(cat?.archived || 0));
@@ -1386,7 +1476,7 @@ async function saveBudgetForm(e) {
   }
   const scopeType = el('budgetScopeType').value;
   const scopeKey = scopeType === 'total' ? 'all' : el('budgetScopeKey').value;
-  const yearMonth = el('budgetYearMonthMode').value === 'month' ? state.reportMonth : 'default';
+  const yearMonth = el('budgetYearMonthMode').value === 'month' ? state.budgetMonth : 'default';
   const payload = {
     id: state.editingBudgetId || makeId('bdg'),
     year_month: yearMonth,
@@ -1447,7 +1537,7 @@ function syncRecurringFormUi() {
 
 function openRecurringDialog(rec = null) {
   state.editingRecurringId = rec ? rec.id : null;
-  el('recurringDialogTitle').textContent = rec ? '编辑固定收支模板' : '新增固定收支模板';
+  el('recurringDialogTitle').textContent = rec ? '编辑记账模板' : '新增记账模板';
   el('recurringFormError').classList.add('hidden');
   el('recDeleteBtn').classList.toggle('hidden', !rec);
 
@@ -1469,7 +1559,6 @@ function openRecurringDialog(rec = null) {
   if (rec?.category_id) el('recCategory').value = rec.category_id;
   el('recAmount').value = rec ? String(rec.amount) : '';
   el('recToAmount').value = rec && rec.to_amount != null ? String(rec.to_amount) : '';
-  el('recDay').value = String(rec?.day_of_month || 1);
   el('recNote').value = rec?.note || '';
   el('recEnabled').checked = rec ? Boolean(Number(rec.enabled ?? 1)) : true;
   el('recurringDialog').showModal();
@@ -1490,6 +1579,10 @@ async function saveRecurringForm(e) {
   const toAccountId = kind === 'transfer' ? el('recToAccount').value : null;
   const toAcc = toAccountId ? getAccountMap().get(toAccountId) : null;
   const rawTo = el('recToAmount').value.trim();
+  const existingIdx = (state.config.recurring || []).findIndex((r) => r.id === state.editingRecurringId);
+  const sortOrder = existingIdx >= 0
+    ? Number(state.config.recurring[existingIdx].sort_order || existingIdx + 1)
+    : ((state.config.recurring?.length || 0) + 1);
 
   const payload = {
     id: state.editingRecurringId || makeId('rec'),
@@ -1502,10 +1595,10 @@ async function saveRecurringForm(e) {
     currency: acc?.currency || 'SGD',
     to_amount: kind === 'transfer' && rawTo ? Number(rawTo) : null,
     to_currency: kind === 'transfer' ? (toAcc?.currency || null) : null,
-    day_of_month: Math.min(28, Math.max(1, Number(el('recDay').value || 1))),
+    day_of_month: 1,
     note: el('recNote').value.trim(),
     enabled: el('recEnabled').checked ? 1 : 0,
-    sort_order: Number(el('recDay').value || 1),
+    sort_order: sortOrder,
     updated_at: new Date().toISOString(),
   };
 
@@ -1516,8 +1609,8 @@ async function saveRecurringForm(e) {
       if (idx >= 0) cfg.recurring[idx] = payload;
       else cfg.recurring.push(payload);
     },
-    `feat(finance): ${state.editingRecurringId ? 'update' : 'add'} recurring ${payload.name}`,
-    '固定收支模板已保存',
+    `feat(finance): ${state.editingRecurringId ? 'update' : 'add'} template ${payload.name}`,
+    '记账模板已保存',
   );
   if (ok) el('recurringDialog').close();
 }
@@ -1529,7 +1622,7 @@ async function deleteRecurring() {
     (cfg) => {
       cfg.recurring = (cfg.recurring || []).filter((r) => r.id !== id);
     },
-    `feat(finance): delete recurring ${id}`,
+    `feat(finance): delete template ${id}`,
     '模板已删除',
   );
   if (ok) el('recurringDialog').close();
@@ -1551,7 +1644,7 @@ async function saveFxRates() {
   await updateFinanceConfig(
     (cfg) => { cfg.fx_rates = nextRates; },
     'feat(finance): update FX rates',
-    '汇率已更新并重新折算',
+    '汇率已更新（仅影响净资产及未来新交易，已记历史交易汇率保持不变）',
   );
 }
 
@@ -1648,10 +1741,16 @@ function bindEvents() {
   // Top bar & FAB
   el('quickAddTopBtn').addEventListener('click', () => openTxDialog());
   el('quickAddFab').addEventListener('click', () => openTxDialog());
-  el('syncNowBtn').addEventListener('click', () => syncFromRemote({ silent: false }));
   el('lockBtn').addEventListener('click', () => {
     clearSession();
     location.replace('/family/login/?next=family-finance');
+  });
+
+  // Silent background sync when returning to the app
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.store && !state.syncing) {
+      syncFromRemote({ silent: true });
+    }
   });
 
   // Ledger navigation & filters
@@ -1716,35 +1815,53 @@ function bindEvents() {
     renderAccountsView();
   });
   el('addAccountBtn').addEventListener('click', () => openAccountDialog());
-  el('settingsAddAccountBtn').addEventListener('click', () => openAccountDialog());
 
-  // Reports view
+  // Trends view
   document.querySelectorAll('[data-report-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.reportMode = btn.dataset.reportMode;
-      renderReportsView();
+      renderTrendsView();
+    });
+  });
+  document.querySelectorAll('[data-matrix-kind]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.matrixKind = btn.dataset.matrixKind;
+      renderTrendsView();
     });
   });
   el('reportPrevBtn').addEventListener('click', () => {
     if (state.reportMode === 'year') state.reportYear = String(Number(state.reportYear) - 1);
     else state.reportMonth = shiftYearMonth(state.reportMonth, -1);
-    renderReportsView();
+    renderTrendsView();
   });
   el('reportNextBtn').addEventListener('click', () => {
     if (state.reportMode === 'year') state.reportYear = String(Number(state.reportYear) + 1);
     else state.reportMonth = shiftYearMonth(state.reportMonth, 1);
-    renderReportsView();
+    renderTrendsView();
+  });
+
+  // Budgets view
+  el('budgetPrevBtn').addEventListener('click', () => {
+    state.budgetMonth = shiftYearMonth(state.budgetMonth, -1);
+    renderBudgetsView();
+  });
+  el('budgetNextBtn').addEventListener('click', () => {
+    state.budgetMonth = shiftYearMonth(state.budgetMonth, 1);
+    renderBudgetsView();
   });
   el('addBudgetBtn').addEventListener('click', () => openBudgetDialog());
 
-  // Recurring view
-  el('addRecurringBtn').addEventListener('click', () => openRecurringDialog());
-  el('postAllRecurringBtn').addEventListener('click', () => {
-    const txs = getAllTransactions();
-    const pending = (state.config.recurring || [])
-      .filter((r) => Number(r.enabled ?? 1) && !isRecurringPostedInMonth(r, txs, currentYm));
-    postRecurringItems(pending);
+  // Categories view
+  el('addCategoryBtn').addEventListener('click', () => openCategoryDialog());
+  document.querySelectorAll('[data-cat-kind]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.settingsCatKind = btn.dataset.catKind;
+      renderCategoriesView();
+    });
   });
+
+  // Templates view
+  el('addRecurringBtn').addEventListener('click', () => openRecurringDialog());
 
   // Settings view
   el('exportSqliteBtn').addEventListener('click', exportSqlite);
@@ -1753,13 +1870,6 @@ function bindEvents() {
   el('saveFxBtn').addEventListener('click', saveFxRates);
   el('addFxBtn').addEventListener('click', addFxCurrency);
   el('quickNoteAddForm').addEventListener('submit', addQuickNote);
-  el('addCategoryBtn').addEventListener('click', () => openCategoryDialog());
-  document.querySelectorAll('[data-cat-kind]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.settingsCatKind = btn.dataset.catKind;
-      renderSettingsView();
-    });
-  });
 
   // Dialog close buttons
   document.querySelectorAll('[data-close-dialog]').forEach((btn) => {

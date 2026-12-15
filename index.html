@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=1">
+  <link rel="stylesheet" href="./site/app.css?v=2">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=1"></script>
+  <script type="module" src="./site/app.js?v=2"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -64,7 +64,6 @@
       </div>
       <nav class="project-shell-tools" aria-label="Family Finance 工具">
         <button type="button" id="quickAddTopBtn" class="project-shell-action primary-action">+ 记一笔</button>
-        <button type="button" id="syncNowBtn" class="project-shell-action" title="同步最新账本">同步</button>
         <button type="button" id="lockBtn" class="project-shell-action">锁定</button>
       </nav>
     </header>
@@ -72,11 +71,13 @@
     <nav class="subnav" id="financeSubnav" aria-label="Family Finance 栏目">
       <div class="subnav-inner">
         <div class="subnav-tabs" role="tablist">
-          <button type="button" class="subnav-tab active" data-tab="ledger" role="tab" aria-selected="true">流水</button>
-          <button type="button" class="subnav-tab" data-tab="accounts" role="tab" aria-selected="false">账户</button>
-          <button type="button" class="subnav-tab" data-tab="reports" role="tab" aria-selected="false">报表与预算</button>
-          <button type="button" class="subnav-tab" data-tab="recurring" role="tab" aria-selected="false">固定收支 <span class="tab-badge hidden" id="recurringDueBadge">0</span></button>
-          <button type="button" class="subnav-tab" data-tab="settings" role="tab" aria-selected="false">设置与备份</button>
+          <button type="button" class="subnav-tab active" data-tab="ledger" role="tab" aria-selected="true">明细流水</button>
+          <button type="button" class="subnav-tab" data-tab="accounts" role="tab" aria-selected="false">账户管理</button>
+          <button type="button" class="subnav-tab" data-tab="trends" role="tab" aria-selected="false">趋势分析</button>
+          <button type="button" class="subnav-tab" data-tab="budgets" role="tab" aria-selected="false">预算管理</button>
+          <button type="button" class="subnav-tab" data-tab="categories" role="tab" aria-selected="false">分类管理</button>
+          <button type="button" class="subnav-tab" data-tab="templates" role="tab" aria-selected="false">模版设置</button>
+          <button type="button" class="subnav-tab" data-tab="settings" role="tab" aria-selected="false">其他设置</button>
         </div>
         <span class="sync-pill" id="syncPill">等待同步</span>
       </div>
@@ -85,8 +86,8 @@
     <main class="main-container">
       <div id="statusToast" class="status-toast hidden" role="status" aria-live="polite"></div>
 
-      <!-- 视图 1：流水与概览 -->
-      <section class="view-section" id="view-ledger" aria-label="流水与概览">
+      <!-- 视图 1：明细流水 -->
+      <section class="view-section" id="view-ledger" aria-label="明细流水">
         <div class="month-strip">
           <div class="month-nav">
             <button type="button" id="ledgerPrevMonth" class="icon-btn" aria-label="上一个月">‹</button>
@@ -157,15 +158,15 @@
         <div class="ledger-groups" id="ledgerList"></div>
       </section>
 
-      <!-- 视图 2：账户与净资产 -->
-      <section class="view-section hidden" id="view-accounts" aria-label="账户与净资产">
+      <!-- 视图 2：账户管理 -->
+      <section class="view-section hidden" id="view-accounts" aria-label="账户管理">
         <header class="section-head">
           <div>
-            <h1 class="section-title">家庭净资产</h1>
-            <p class="section-subtitle" id="accountsFxNote">按最新汇率折算为 SGD</p>
+            <h1 class="section-title">账户管理与净资产</h1>
+            <p class="section-subtitle" id="accountsFxNote">按每日最新汇率折算为 SGD，支持新增、编辑、校准与归档</p>
           </div>
           <div class="section-actions">
-            <button type="button" id="addAccountBtn" class="btn-secondary">+ 新增账户</button>
+            <button type="button" id="addAccountBtn" class="btn-primary">+ 新增账户</button>
           </div>
         </header>
 
@@ -199,12 +200,12 @@
         </label>
       </section>
 
-      <!-- 视图 3：报表与预算 -->
-      <section class="view-section hidden" id="view-reports" aria-label="报表与预算">
+      <!-- 视图 3：趋势分析 -->
+      <section class="view-section hidden" id="view-trends" aria-label="趋势分析">
         <header class="section-head">
           <div class="segmented" role="group" aria-label="报表周期">
-            <button type="button" class="seg-btn active" data-report-mode="month">月度报表</button>
-            <button type="button" class="seg-btn" data-report-mode="year">年度报表</button>
+            <button type="button" class="seg-btn active" data-report-mode="month">月度分析</button>
+            <button type="button" class="seg-btn" data-report-mode="year">年度分析</button>
           </div>
           <div class="month-nav">
             <button type="button" id="reportPrevBtn" class="icon-btn" aria-label="上一周期">‹</button>
@@ -255,47 +256,94 @@
 
         <section class="panel-card">
           <div class="panel-head">
+            <div>
+              <h2 class="panel-title" id="matrixTitle">分类月度对比矩阵（SGD）</h2>
+              <p class="panel-sub">按一级大类横向对比各月金额，底部自动对比「全部合计」与「不含固定开支合计」</p>
+            </div>
+            <div class="segmented compact" role="group" aria-label="矩阵收支方向">
+              <button type="button" class="seg-btn active" data-matrix-kind="expense">支出大类</button>
+              <button type="button" class="seg-btn" data-matrix-kind="income">收入大类</button>
+            </div>
+          </div>
+          <div id="reportCategoryMatrix" class="matrix-scroll"></div>
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-head">
             <h2 class="panel-title">成员消费与记录分布</h2>
             <span class="panel-sub">仅统计计入报表的支出</span>
           </div>
           <div id="reportMemberSplit" class="member-split"></div>
         </section>
+      </section>
 
-        <section class="panel-card" id="budgetSection">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">月度预算追踪</h2>
-              <p class="panel-sub" id="budgetPeriodHint">优先应用当月专属预算，否则回退默认预算</p>
-            </div>
-            <button type="button" id="addBudgetBtn" class="btn-secondary">+ 设置预算</button>
+      <!-- 视图 4：预算管理 -->
+      <section class="view-section hidden" id="view-budgets" aria-label="预算管理">
+        <header class="section-head">
+          <div>
+            <h1 class="section-title">预算管理</h1>
+            <p class="section-subtitle" id="budgetPeriodHint">优先应用当月专属预算，否则回退每月默认预算</p>
           </div>
+          <div class="section-actions">
+            <div class="month-nav">
+              <button type="button" id="budgetPrevBtn" class="icon-btn" aria-label="上一个月">‹</button>
+              <span class="month-label-static" id="budgetMonthLabel">2026-12</span>
+              <button type="button" id="budgetNextBtn" class="icon-btn" aria-label="下一个月">›</button>
+            </div>
+            <button type="button" id="addBudgetBtn" class="btn-primary">+ 设置预算</button>
+          </div>
+        </header>
+
+        <section class="panel-card">
           <div id="budgetList" class="budget-list"></div>
         </section>
       </section>
 
-      <!-- 视图 4：固定收支模板 -->
-      <section class="view-section hidden" id="view-recurring" aria-label="固定收支模板">
+      <!-- 视图 5：分类管理（树状结构） -->
+      <section class="view-section hidden" id="view-categories" aria-label="分类管理">
         <header class="section-head">
           <div>
-            <h1 class="section-title">固定收支模板</h1>
-            <p class="section-subtitle">管理每月房租、水电、工资、订阅等固定流水，支持一键入账到本月。</p>
+            <h1 class="section-title">分类管理</h1>
+            <p class="section-subtitle">按一级大类 / 二级子类树状管理，可随时在大类下新增或归档子类</p>
           </div>
           <div class="section-actions">
-            <button type="button" id="postAllRecurringBtn" class="btn-secondary hidden">一键入账本月待录</button>
+            <button type="button" id="addCategoryBtn" class="btn-primary">+ 新增分类</button>
+          </div>
+        </header>
+
+        <section class="panel-card">
+          <div class="panel-head">
+            <div class="segmented compact" role="group" aria-label="分类类型">
+              <button type="button" class="seg-btn active" data-cat-kind="expense">支出分类</button>
+              <button type="button" class="seg-btn" data-cat-kind="income">收入分类</button>
+            </div>
+            <span class="panel-sub" id="catTreeStats"></span>
+          </div>
+          <div id="categoryManageList" class="cat-tree"></div>
+        </section>
+      </section>
+
+      <!-- 视图 6：模版设置 -->
+      <section class="view-section hidden" id="view-templates" aria-label="模版设置">
+        <header class="section-head">
+          <div>
+            <h1 class="section-title">模版设置</h1>
+            <p class="section-subtitle">预先设置常用收支模板（房租、水电煤、工资、订阅等），需要时手动点击模板即可弹出预填记账框核对入账。</p>
+          </div>
+          <div class="section-actions">
             <button type="button" id="addRecurringBtn" class="btn-primary">+ 新增模板</button>
           </div>
         </header>
         <div id="recurringList" class="recurring-list"></div>
       </section>
 
-      <!-- 视图 5：设置与备份导出 -->
-      <section class="view-section hidden" id="view-settings" aria-label="设置与备份导出">
+      <!-- 视图 7：其他设置 -->
+      <section class="view-section hidden" id="view-settings" aria-label="其他设置">
         <header class="section-head">
           <div>
-            <h1 class="section-title">设置与备份导出</h1>
-            <p class="section-subtitle">配置汇率、高频备注标签、收支分类、账户，以及导出标准 SQLite / CSV / JSON 备份。</p>
+            <h1 class="section-title">其他设置</h1>
+            <p class="section-subtitle">管理自动汇率、高频备注标签与标准 SQLite / CSV / JSON 备份导出。</p>
           </div>
-          <a class="btn-secondary" href="/family/settings/">账号与令牌设置</a>
         </header>
 
         <section class="panel-card">
@@ -312,7 +360,7 @@
             </button>
             <button type="button" id="exportCsvBtn" class="export-card">
               <strong>导出流水 CSV（.csv）</strong>
-              <span>UTF-8 BOM 编码，Excel / Numbers 直接打开</span>
+              <span>UTF-8 BOM 编码，含锁定汇率与折合 SGD</span>
             </button>
             <button type="button" id="exportJsonBtn" class="export-card">
               <strong>导出 JSON 快照（.json）</strong>
@@ -324,14 +372,14 @@
         <section class="panel-card">
           <div class="panel-head">
             <div>
-              <h2 class="panel-title">汇率折算（基准币种 SGD）</h2>
-              <p class="panel-sub">1 单位外币折合 SGD 的汇率，保存后全局净资产与报表立即重算</p>
+              <h2 class="panel-title">汇率折算（基准币种 SGD · 每日自动更新）</h2>
+              <p class="panel-sub" id="fxAutoMetaHint">每日由 GitHub Actions 自动更新最新汇率用于账户净资产折算；单笔交易记账后将永久锁定当日汇率。</p>
             </div>
             <button type="button" id="addFxBtn" class="btn-secondary">+ 新增币种</button>
           </div>
           <div id="fxList" class="fx-list"></div>
           <div class="panel-foot">
-            <button type="button" id="saveFxBtn" class="btn-primary">保存汇率</button>
+            <button type="button" id="saveFxBtn" class="btn-secondary">手动覆盖保存</button>
           </div>
         </section>
 
@@ -347,32 +395,6 @@
             <input type="text" id="quickNoteNewInput" placeholder="输入常用商家或标签，如 Cold Storage" maxlength="32">
             <button type="submit" class="btn-secondary">添加</button>
           </form>
-        </section>
-
-        <section class="panel-card">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">收支分类管理</h2>
-              <p class="panel-sub">已预置 29 个基础二级分类，可按需逐步新增或归档</p>
-            </div>
-            <button type="button" id="addCategoryBtn" class="btn-secondary">+ 新增分类</button>
-          </div>
-          <div class="segmented compact" role="group" aria-label="分类类型">
-            <button type="button" class="seg-btn active" data-cat-kind="expense">支出分类</button>
-            <button type="button" class="seg-btn" data-cat-kind="income">收入分类</button>
-          </div>
-          <div id="categoryManageList" class="cat-manage-list"></div>
-        </section>
-
-        <section class="panel-card">
-          <div class="panel-head">
-            <div>
-              <h2 class="panel-title">账户列表管理</h2>
-              <p class="panel-sub">支持 7 类账户，可编辑归属、币种、排序或归档</p>
-            </div>
-            <button type="button" id="settingsAddAccountBtn" class="btn-secondary">+ 新增账户</button>
-          </div>
-          <div id="accountManageList" class="acc-manage-list"></div>
         </section>
       </section>
     </main>
@@ -619,17 +641,17 @@
     </form>
   </dialog>
 
-  <!-- 弹窗 5：新增/编辑固定收支模板 -->
+  <!-- 弹窗 5：新增/编辑记账模板 -->
   <dialog id="recurringDialog" class="app-dialog" aria-labelledby="recurringDialogTitle">
     <form id="recurringForm" class="dialog-form" novalidate>
       <header class="dialog-head">
-        <h2 id="recurringDialogTitle">新增固定收支模板</h2>
+        <h2 id="recurringDialogTitle">新增记账模板</h2>
         <button type="button" class="icon-btn" data-close-dialog="recurringDialog" aria-label="关闭">×</button>
       </header>
       <div class="form-row-2">
         <label class="field">
           <span>模板名称</span>
-          <input type="text" id="recName" required placeholder="例如：每月房租 / 工资入账" maxlength="40">
+          <input type="text" id="recName" required placeholder="例如：每月房租 / 水电煤 / 工资" maxlength="40">
         </label>
         <label class="field">
           <span>类型</span>
@@ -654,16 +676,10 @@
           <select id="recCategory"></select>
         </label>
       </div>
-      <div class="form-row-2">
-        <label class="field">
-          <span>金额（<span id="recCurrencyTag">SGD</span>）</span>
-          <input type="number" id="recAmount" step="0.01" min="0.01" inputmode="decimal" required placeholder="0.00">
-        </label>
-        <label class="field">
-          <span>每月入账日（1-28）</span>
-          <input type="number" id="recDay" min="1" max="28" value="1" required>
-        </label>
-      </div>
+      <label class="field">
+        <span>预设金额（<span id="recCurrencyTag">SGD</span>，使用时可微调）</span>
+        <input type="number" id="recAmount" step="0.01" min="0.01" inputmode="decimal" required placeholder="0.00">
+      </label>
       <label class="field hidden" id="recToAmountField">
         <span>转入金额（跨币种转账可选）</span>
         <input type="number" id="recToAmount" step="0.01" inputmode="decimal" placeholder="同币种留空">

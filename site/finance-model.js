@@ -99,6 +99,14 @@ export function toSgd(amount, currency, fxMap) {
   return Math.round(Number(amount || 0) * rate * 100) / 100;
 }
 
+export function txToSgd(tx, fxMap) {
+  const locked = Number(tx?.fx_rate_to_sgd);
+  if (Number.isFinite(locked) && locked > 0) {
+    return Math.round(Number(tx?.amount || 0) * locked * 100) / 100;
+  }
+  return toSgd(tx?.amount, tx?.currency, fxMap);
+}
+
 export function summarizeNetWorth(accountBalances, ownerFilter = 'all', includeArchived = false) {
   let assets = 0;
   let liabilities = 0;
@@ -194,6 +202,50 @@ export function buildTrendSeries(monthlyRows, mode, period) {
   return months;
 }
 
+export function buildCategoryMatrix(transactions, categoryMap, fxMap, months, kind = 'expense') {
+  const monthKeys = months.map((m) => m.year_month);
+  const monthIdx = new Map(monthKeys.map((ym, i) => [ym, i]));
+  const groupBuckets = new Map();
+
+  for (const tx of transactions || []) {
+    if (tx.kind !== kind || !Number(tx.include_in_stats)) continue;
+    const ym = String(tx.tx_date || '').slice(0, 7);
+    const idx = monthIdx.get(ym);
+    if (idx === undefined) continue;
+    const cat = categoryMap.get(tx.category_id);
+    const groupName = cat?.group_name || '未分类';
+    let arr = groupBuckets.get(groupName);
+    if (!arr) {
+      arr = new Array(monthKeys.length).fill(0);
+      groupBuckets.set(groupName, arr);
+    }
+    arr[idx] = Math.round((arr[idx] + txToSgd(tx, fxMap)) * 100) / 100;
+  }
+
+  const rows = [...groupBuckets.entries()]
+    .map(([group, values]) => {
+      const total = Math.round(values.reduce((s, v) => s + v, 0) * 100) / 100;
+      return { group, values, total, isFixed: group === '固定开支' };
+    })
+    .sort((a, b) => b.total - a.total);
+
+  const totals = new Array(monthKeys.length).fill(0);
+  const nonFixedTotals = new Array(monthKeys.length).fill(0);
+  for (const row of rows) {
+    for (let i = 0; i < monthKeys.length; i += 1) {
+      totals[i] = Math.round((totals[i] + row.values[i]) * 100) / 100;
+      if (!row.isFixed) {
+        nonFixedTotals[i] = Math.round((nonFixedTotals[i] + row.values[i]) * 100) / 100;
+      }
+    }
+  }
+  const grandTotal = Math.round(totals.reduce((s, v) => s + v, 0) * 100) / 100;
+  const nonFixedGrandTotal = Math.round(nonFixedTotals.reduce((s, v) => s + v, 0) * 100) / 100;
+  const hasFixed = rows.some((r) => r.isFixed);
+
+  return { months, rows, totals, grandTotal, nonFixedTotals, nonFixedGrandTotal, hasFixed };
+}
+
 export function csvEscape(value) {
   const str = String(value ?? '');
   if (/[",\r\n]/.test(str)) {
@@ -205,7 +257,7 @@ export function csvEscape(value) {
 export function transactionsToCsv(rows, accountMap, categoryMap, fxMap) {
   const header = [
     '日期', '时间', '类型', '大类', '二级分类', '账户', '转入账户',
-    '原币金额', '币种', '折合SGD', '转入金额', '转入币种',
+    '原币金额', '币种', '锁定汇率', '折合SGD', '转入金额', '转入币种',
     '成员', '计入报表', '计入预算', '备注', 'ID',
   ];
   const lines = [header.map(csvEscape).join(',')];
@@ -213,7 +265,10 @@ export function transactionsToCsv(rows, accountMap, categoryMap, fxMap) {
     const cat = categoryMap.get(tx.category_id);
     const acc = accountMap.get(tx.account_id);
     const toAcc = accountMap.get(tx.to_account_id);
-    const sgd = toSgd(tx.amount, tx.currency, fxMap);
+    const sgd = txToSgd(tx, fxMap);
+    const rate = tx.fx_rate_to_sgd != null
+      ? Number(tx.fx_rate_to_sgd)
+      : (fxMap.get(String(tx.currency || 'SGD').toUpperCase()) ?? 1.0);
     lines.push([
       tx.tx_date,
       tx.tx_time || '00:00',
@@ -224,6 +279,7 @@ export function transactionsToCsv(rows, accountMap, categoryMap, fxMap) {
       toAcc?.name || tx.to_account_id || '',
       Number(tx.amount).toFixed(2),
       tx.currency,
+      rate.toFixed(6),
       sgd.toFixed(2),
       tx.to_amount != null ? Number(tx.to_amount).toFixed(2) : '',
       tx.to_currency || '',

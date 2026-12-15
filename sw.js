@@ -1,6 +1,6 @@
 'use strict';
 
-const CACHE_NAME = 'family-finance-shell-v1';
+const CACHE_NAME = 'family-finance-shell-v2';
 const SHELL_URLS = [
   './',
   './manifest.webmanifest?v=1',
@@ -11,9 +11,9 @@ const SHELL_URLS = [
   './assets/icon-180.png?v=1',
   './assets/icon-192.png?v=1',
   './assets/icon-512.png?v=1',
-  './site/app.css?v=1',
-  './site/app.js?v=1',
-  './site/finance-model.js?v=1',
+  './site/app.css?v=2',
+  './site/app.js?v=2',
+  './site/finance-model.js?v=2',
 ];
 
 self.addEventListener('install', (event) => {

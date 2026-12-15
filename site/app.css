@@ -1498,3 +1498,240 @@ html, body {
     justify-content: flex-end;
   }
 }
+
+/* ============================================================================
+   Category Monthly Comparison Matrix (Trends View)
+   ============================================================================ */
+
+.matrix-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.matrix-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.matrix-table th,
+.matrix-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.matrix-table thead th {
+  background: var(--surface-dim);
+  color: var(--text-muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.matrix-table th:first-child,
+.matrix-table td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  text-align: left;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  min-width: 112px;
+}
+
+.matrix-table thead th:first-child {
+  background: var(--surface-dim);
+  z-index: 3;
+}
+
+.matrix-table tbody tr:hover td {
+  background: var(--surface-dim);
+}
+
+.matrix-table tbody tr.matrix-row-fixed td:first-child {
+  color: var(--text-muted);
+}
+
+.matrix-table td.matrix-zero {
+  color: var(--text-muted);
+  opacity: 0.45;
+}
+
+.matrix-table td.matrix-total-col,
+.matrix-table th.matrix-total-col {
+  font-weight: 700;
+  background: var(--surface-dim);
+  border-left: 1px solid var(--border);
+}
+
+.matrix-table tfoot tr td {
+  font-weight: 700;
+  background: var(--surface-dim);
+  border-top: 1px solid var(--border-strong);
+  border-bottom: none;
+}
+
+.matrix-table tfoot tr.matrix-row-nonfixed td {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.matrix-table tfoot tr.matrix-row-nonfixed td:first-child {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.matrix-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface-dim);
+  color: var(--text-muted);
+}
+
+/* ============================================================================
+   Tree View for Categories Management
+   ============================================================================ */
+
+.cat-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.cat-tree-group {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.cat-tree-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: var(--surface-dim);
+  cursor: pointer;
+  list-style: none;
+  min-height: 44px;
+}
+
+.cat-tree-summary::-webkit-details-marker {
+  display: none;
+}
+
+.cat-tree-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cat-tree-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.cat-tree-group[open] .cat-tree-chevron {
+  transform: rotate(90deg);
+}
+
+.cat-tree-group-name {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--heading);
+}
+
+.cat-tree-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.cat-tree-children {
+  position: relative;
+  padding: 6px 14px 10px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cat-tree-children::before {
+  content: '';
+  position: absolute;
+  left: 22px;
+  top: 0;
+  bottom: 18px;
+  width: 1px;
+  background: var(--border-strong);
+}
+
+.cat-tree-node {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px 7px 16px;
+  border-radius: var(--radius-sm);
+  min-height: 44px;
+}
+
+.cat-tree-node::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 50%;
+  width: 16px;
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.cat-tree-node:hover {
+  background: var(--surface-dim);
+}
+
+.cat-tree-node-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cat-tree-leaf-name {
+  font-size: 14px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.cat-tree-node.archived .cat-tree-leaf-name {
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+
+.fx-updated-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: auto;
+  white-space: nowrap;
+}
