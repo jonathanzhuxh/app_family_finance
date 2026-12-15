@@ -58,6 +58,8 @@ const state = {
   matrixExcludeFixed: true,
   budgetMonth: currentYm,
   settingsCatKind: 'expense',
+  templateGroupFilter: 'all',
+  txTemplateGroupFilter: 'all',
   editingTxId: null,
   txKind: 'template',
   editingAccountId: null,
@@ -1254,85 +1256,322 @@ async function persistCategoryTreeOrder(catBox) {
 }
 
 // ============================================================================
-// View 6: Manual Templates Management
+// View 6: Manual Templates Management (with Custom Categories & Drag Reorder)
 // ============================================================================
 
-function renderTemplatesView() {
-  const list = [...(state.config.recurring || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
-  const accMap = getAccountMap();
-  const catMap = getCategoryMap();
+const UNGROUPED_TEMPLATE_KEY = '__ungrouped__';
 
-  const container = el('recurringList');
-  container.textContent = '';
-  if (!list.length) {
-    container.appendChild(node('div', 'empty-state', '尚未配置记账模板。可将常用的房租、水电煤、订餐、订阅、工资添加到此，需要时手动点击即可带出预填记账框。'));
+function getTemplateGroups() {
+  const seen = new Set();
+  const groups = [];
+  for (const raw of (state.config.meta?.template_groups || [])) {
+    const g = String(raw || '').trim();
+    if (g && !seen.has(g)) {
+      seen.add(g);
+      groups.push(g);
+    }
+  }
+  for (const rec of (state.config.recurring || [])) {
+    const g = String(rec.group_name || '').trim();
+    if (g && !seen.has(g)) {
+      seen.add(g);
+      groups.push(g);
+    }
+  }
+  return groups;
+}
+
+async function addTemplateGroup() {
+  const raw = prompt('请输入新的模板分类名称（例如：日常高频、固定开支、收入理财）：');
+  if (raw === null) return;
+  const name = raw.trim();
+  if (!name) {
+    showToast('模板分类名称不能为空', true);
+    return;
+  }
+  if (name === '未分组' || name === '全部') {
+    showToast('该名称为系统保留名，请换一个名称', true);
+    return;
+  }
+  const existing = getTemplateGroups();
+  if (existing.includes(name)) {
+    showToast(`模板分类「${name}」已存在`, true);
+    return;
+  }
+  await updateFinanceConfig(
+    (cfg) => {
+      cfg.meta = cfg.meta || {};
+      const list = Array.isArray(cfg.meta.template_groups) ? [...cfg.meta.template_groups] : [];
+      if (!list.includes(name)) list.push(name);
+      cfg.meta.template_groups = list;
+    },
+    `feat(finance): add template group ${name}`,
+    `已新增模板分类「${name}」`,
+  );
+}
+
+async function renameTemplateGroup(oldName) {
+  const raw = prompt(`将模板分类「${oldName}」重命名为：`, oldName);
+  if (raw === null) return;
+  const nextName = raw.trim();
+  if (!nextName || nextName === oldName) return;
+  if (nextName === '未分组' || nextName === '全部') {
+    showToast('该名称为系统保留名，请换一个名称', true);
+    return;
+  }
+  const existing = getTemplateGroups();
+  if (existing.includes(nextName)) {
+    showToast(`模板分类「${nextName}」已存在`, true);
     return;
   }
 
-  for (const rec of list) {
-    const enabled = Number(rec.enabled ?? 1) === 1;
-    const acc = accMap.get(rec.account_id);
-    const toAcc = accMap.get(rec.to_account_id);
-    const cat = catMap.get(rec.category_id);
+  const nowIso = new Date().toISOString();
+  const ok = await updateFinanceConfig(
+    (cfg) => {
+      cfg.meta = cfg.meta || {};
+      const list = Array.isArray(cfg.meta.template_groups) ? [...cfg.meta.template_groups] : [];
+      const idx = list.indexOf(oldName);
+      if (idx >= 0) list[idx] = nextName;
+      else list.push(nextName);
+      cfg.meta.template_groups = list;
+      for (const r of (cfg.recurring || [])) {
+        if (String(r.group_name || '').trim() === oldName) {
+          r.group_name = nextName;
+          r.updated_at = nowIso;
+        }
+      }
+    },
+    `feat(finance): rename template group ${oldName} -> ${nextName}`,
+    `模板分类已更名为「${nextName}」`,
+  );
+  if (ok && state.templateGroupFilter === oldName) state.templateGroupFilter = nextName;
+  if (ok && state.txTemplateGroupFilter === oldName) state.txTemplateGroupFilter = nextName;
+}
 
-    const card = node('article', `recurring-card${enabled ? '' : ' disabled'}`);
-    card.draggable = true;
-    card.dataset.recurringId = rec.id;
+async function deleteTemplateGroup(groupName) {
+  const affected = (state.config.recurring || []).filter(
+    (r) => String(r.group_name || '').trim() === groupName,
+  ).length;
+  const msg = affected > 0
+    ? `确认删除模板分类「${groupName}」？该分类下的 ${affected} 个模板不会被删除，将移至「未分组」。`
+    : `确认删除空的模板分类「${groupName}」？`;
+  if (!confirm(msg)) return;
 
-    const top = node('div', 'recurring-top');
-    const topLeft = node('div', 'recurring-top-left');
-    const handle = node('span', 'drag-handle', '⋮⋮');
-    handle.title = '拖拽调整模板顺序';
-    handle.setAttribute('aria-label', '拖拽调整模板顺序');
-    topLeft.appendChild(handle);
+  const nowIso = new Date().toISOString();
+  const ok = await updateFinanceConfig(
+    (cfg) => {
+      cfg.meta = cfg.meta || {};
+      cfg.meta.template_groups = (cfg.meta.template_groups || []).filter((g) => String(g).trim() !== groupName);
+      for (const r of (cfg.recurring || [])) {
+        if (String(r.group_name || '').trim() === groupName) {
+          r.group_name = '';
+          r.updated_at = nowIso;
+        }
+      }
+    },
+    `feat(finance): delete template group ${groupName}`,
+    `已删除模板分类「${groupName}」`,
+  );
+  if (ok && state.templateGroupFilter === groupName) state.templateGroupFilter = 'all';
+  if (ok && state.txTemplateGroupFilter === groupName) state.txTemplateGroupFilter = 'all';
+}
 
-    const info = node('div');
-    info.appendChild(node('strong', '', rec.name));
-    const sub = [
-      TX_KIND_LABELS[rec.kind] || rec.kind,
-      cat ? `${cat.group_name}/${cat.name}` : '',
-      rec.kind === 'transfer' ? `${acc?.name || ''} → ${toAcc?.name || ''}` : (acc?.name || ''),
-    ].filter(Boolean).join(' · ');
-    info.appendChild(node('div', 'panel-sub', sub));
-    topLeft.appendChild(info);
-    top.appendChild(topLeft);
+function buildTemplateCard(rec, accMap, catMap) {
+  const enabled = Number(rec.enabled ?? 1) === 1;
+  const acc = accMap.get(rec.account_id);
+  const toAcc = accMap.get(rec.to_account_id);
+  const cat = catMap.get(rec.category_id);
 
-    const amtCls = rec.kind === 'income' ? 'amount-income' : rec.kind === 'transfer' ? 'amount-transfer' : 'amount-expense';
-    const amtText = Number(rec.amount) > 0 ? formatMoney(rec.amount, rec.currency) : '按实填写';
-    top.appendChild(node('strong', `tx-amount ${amtCls}`, amtText));
-    card.appendChild(top);
+  const card = node('article', `recurring-card${enabled ? '' : ' disabled'}`);
+  card.draggable = true;
+  card.dataset.recurringId = rec.id;
 
-    if (!enabled || rec.note) {
-      const badges = node('div', 'tx-title-line');
-      if (!enabled) badges.appendChild(node('span', 'tx-badge tx-badge-muted', '已停用'));
-      if (rec.note) badges.appendChild(node('span', 'panel-sub', rec.note));
-      card.appendChild(badges);
+  const top = node('div', 'recurring-top');
+  const topLeft = node('div', 'recurring-top-left');
+  const handle = node('span', 'drag-handle', '⋮⋮');
+  handle.title = '拖拽调整模板顺序或跨分类移动';
+  handle.setAttribute('aria-label', '拖拽调整模板顺序');
+  topLeft.appendChild(handle);
+
+  const info = node('div');
+  info.appendChild(node('strong', '', rec.name));
+  const sub = [
+    TX_KIND_LABELS[rec.kind] || rec.kind,
+    cat ? `${cat.group_name}/${cat.name}` : '',
+    rec.kind === 'transfer' ? `${acc?.name || ''} → ${toAcc?.name || ''}` : (acc?.name || ''),
+  ].filter(Boolean).join(' · ');
+  info.appendChild(node('div', 'panel-sub', sub));
+  topLeft.appendChild(info);
+  top.appendChild(topLeft);
+
+  const amtCls = rec.kind === 'income' ? 'amount-income' : rec.kind === 'transfer' ? 'amount-transfer' : 'amount-expense';
+  const amtText = Number(rec.amount) > 0 ? formatMoney(rec.amount, rec.currency) : '按实填写';
+  top.appendChild(node('strong', `tx-amount ${amtCls}`, amtText));
+  card.appendChild(top);
+
+  if (!enabled || rec.note) {
+    const badges = node('div', 'tx-title-line');
+    if (!enabled) badges.appendChild(node('span', 'tx-badge tx-badge-muted', '已停用'));
+    if (rec.note) badges.appendChild(node('span', 'panel-sub', rec.note));
+    card.appendChild(badges);
+  }
+
+  const actions = node('div', 'recurring-actions');
+  const useBtn = node('button', 'btn-primary btn-sm', '使用模板记账');
+  useBtn.type = 'button';
+  useBtn.addEventListener('click', () => {
+    openTxDialog(null, {
+      templateName: rec.name,
+      kind: rec.kind,
+      accountId: rec.account_id,
+      toAccountId: rec.to_account_id || '',
+      categoryId: rec.category_id || '',
+      amount: Number(rec.amount) > 0 ? rec.amount : null,
+      toAmount: rec.to_amount,
+      note: rec.note || rec.name,
+    });
+  });
+  actions.appendChild(useBtn);
+
+  const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
+  editBtn.type = 'button';
+  editBtn.addEventListener('click', () => openRecurringDialog(rec));
+  actions.appendChild(editBtn);
+
+  card.appendChild(actions);
+  return card;
+}
+
+function renderTemplatesView() {
+  const list = [...(state.config.recurring || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+  const groups = getTemplateGroups();
+  const hasUngrouped = list.some((r) => !String(r.group_name || '').trim());
+
+  // Validate active filter
+  if (
+    state.templateGroupFilter !== 'all'
+    && state.templateGroupFilter !== UNGROUPED_TEMPLATE_KEY
+    && !groups.includes(state.templateGroupFilter)
+  ) {
+    state.templateGroupFilter = 'all';
+  }
+  if (state.templateGroupFilter === UNGROUPED_TEMPLATE_KEY && !hasUngrouped) {
+    state.templateGroupFilter = 'all';
+  }
+
+  // Render filter bar
+  const filterBar = el('templateGroupFilterBar');
+  filterBar.textContent = '';
+  if (groups.length > 0) {
+    filterBar.classList.remove('hidden');
+    const filterItems = [
+      { key: 'all', label: `全部（${list.length}）` },
+      ...groups.map((g) => ({
+        key: g,
+        label: `${g}（${list.filter((r) => String(r.group_name || '').trim() === g).length}）`,
+      })),
+    ];
+    if (hasUngrouped) {
+      filterItems.push({
+        key: UNGROUPED_TEMPLATE_KEY,
+        label: `未分组（${list.filter((r) => !String(r.group_name || '').trim()).length}）`,
+      });
+    }
+    for (const item of filterItems) {
+      const btn = node('button', `chip-btn${state.templateGroupFilter === item.key ? ' active' : ''}`, item.label);
+      btn.type = 'button';
+      btn.addEventListener('click', () => {
+        state.templateGroupFilter = item.key;
+        renderTemplatesView();
+      });
+      filterBar.appendChild(btn);
+    }
+  } else {
+    filterBar.classList.add('hidden');
+  }
+
+  const accMap = getAccountMap();
+  const catMap = getCategoryMap();
+  const container = el('recurringList');
+  container.textContent = '';
+
+  if (!list.length && !groups.length) {
+    container.appendChild(node('div', 'empty-state', '尚未配置记账模板。可先点击右上角「+ 新增模板分类」整理分组，再添加常用房租、水电煤、订餐、工资等模板。'));
+    return;
+  }
+
+  // Determine sections to render
+  const sections = [];
+  if (state.templateGroupFilter === 'all') {
+    for (const g of groups) {
+      sections.push({
+        key: g,
+        label: g,
+        isNamed: true,
+        items: list.filter((r) => String(r.group_name || '').trim() === g),
+      });
+    }
+    if (hasUngrouped || !groups.length) {
+      sections.push({
+        key: '',
+        label: groups.length ? '未分组' : '全部模板',
+        isNamed: false,
+        items: list.filter((r) => !String(r.group_name || '').trim()),
+      });
+    }
+  } else if (state.templateGroupFilter === UNGROUPED_TEMPLATE_KEY) {
+    sections.push({
+      key: '',
+      label: '未分组',
+      isNamed: false,
+      items: list.filter((r) => !String(r.group_name || '').trim()),
+    });
+  } else {
+    const g = state.templateGroupFilter;
+    sections.push({
+      key: g,
+      label: g,
+      isNamed: true,
+      items: list.filter((r) => String(r.group_name || '').trim() === g),
+    });
+  }
+
+  for (const sec of sections) {
+    const secEl = node('section', 'template-group-section');
+    if (groups.length > 0 || sec.isNamed) {
+      const head = node('div', 'template-group-head');
+      const title = node('div', 'template-group-title');
+      title.appendChild(node('span', '', sec.label));
+      title.appendChild(node('span', 'tx-badge tx-badge-muted', `${sec.items.length} 个`));
+      head.appendChild(title);
+
+      if (sec.isNamed) {
+        const gActions = node('div', 'template-group-actions');
+        const renBtn = node('button', 'btn-ghost btn-sm', '重命名');
+        renBtn.type = 'button';
+        renBtn.addEventListener('click', () => renameTemplateGroup(sec.key));
+        gActions.appendChild(renBtn);
+
+        const delBtn = node('button', 'btn-ghost btn-sm', '删除分类');
+        delBtn.type = 'button';
+        delBtn.addEventListener('click', () => deleteTemplateGroup(sec.key));
+        gActions.appendChild(delBtn);
+        head.appendChild(gActions);
+      }
+      secEl.appendChild(head);
     }
 
-    const actions = node('div', 'recurring-actions');
-    const useBtn = node('button', 'btn-primary btn-sm', '使用模板记账');
-    useBtn.type = 'button';
-    useBtn.addEventListener('click', () => {
-      openTxDialog(null, {
-        templateName: rec.name,
-        kind: rec.kind,
-        accountId: rec.account_id,
-        toAccountId: rec.to_account_id || '',
-        categoryId: rec.category_id || '',
-        amount: Number(rec.amount) > 0 ? rec.amount : null,
-        toAmount: rec.to_amount,
-        note: rec.note || rec.name,
-      });
-    });
-    actions.appendChild(useBtn);
-
-    const editBtn = node('button', 'btn-ghost btn-sm', '编辑');
-    editBtn.type = 'button';
-    editBtn.addEventListener('click', () => openRecurringDialog(rec));
-    actions.appendChild(editBtn);
-
-    card.appendChild(actions);
-    container.appendChild(card);
+    const grid = node('div', 'recurring-list');
+    grid.dataset.templateGroup = sec.key;
+    if (!sec.items.length) {
+      grid.appendChild(node('div', 'empty-state', '该分类暂无模板，可点击「+ 新增模板」或拖拽其他模板至此。'));
+    } else {
+      for (const rec of sec.items) {
+        grid.appendChild(buildTemplateCard(rec, accMap, catMap));
+      }
+    }
+    secEl.appendChild(grid);
+    container.appendChild(secEl);
   }
 
   wireTemplateListDrag(container);
@@ -1343,16 +1582,24 @@ function wireTemplateListDrag(container) {
   container.dataset.dragWired = '1';
 
   let draggedCard = null;
-  let initialOrder = '';
+  let initialSnap = '';
 
-  const snapshotOrder = () => [...container.querySelectorAll('.recurring-card')].map((c) => c.dataset.recurringId).join(',');
+  const snapshotOrder = () => [...container.querySelectorAll('.recurring-list')].flatMap((grid) => {
+    const g = grid.dataset.templateGroup || '';
+    return [...grid.querySelectorAll('.recurring-card')].map((c) => `${c.dataset.recurringId}:${g}`);
+  }).join(',');
 
-  // Desktop HTML5 Drag & Drop
+  const clearDragStyles = () => {
+    container.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
+    container.querySelectorAll('.drag-over-group').forEach((n) => n.classList.remove('drag-over-group'));
+  };
+
+  // Desktop HTML5 Drag & Drop (supports within-group and cross-group)
   container.addEventListener('dragstart', (e) => {
     const card = e.target.closest('.recurring-card');
     if (!card || !container.contains(card)) return;
     draggedCard = card;
-    initialOrder = snapshotOrder();
+    initialSnap = snapshotOrder();
     card.classList.add('dragging');
     if (e.dataTransfer) {
       e.dataTransfer.effectAllowed = 'move';
@@ -1363,22 +1610,33 @@ function wireTemplateListDrag(container) {
   container.addEventListener('dragover', (e) => {
     if (!draggedCard) return;
     e.preventDefault();
-    const target = e.target.closest('.recurring-card');
-    if (!target || target === draggedCard || !container.contains(target)) return;
-    container.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
-    target.classList.add('drag-over');
-    const rect = target.getBoundingClientRect();
-    const after = e.clientY > rect.top + rect.height / 2 || e.clientX > rect.left + rect.width / 2;
-    container.insertBefore(draggedCard, after ? target.nextSibling : target);
+    const targetCard = e.target.closest('.recurring-card');
+    if (targetCard && targetCard !== draggedCard && container.contains(targetCard)) {
+      clearDragStyles();
+      targetCard.classList.add('drag-over');
+      const grid = targetCard.parentElement;
+      const rect = targetCard.getBoundingClientRect();
+      const after = e.clientY > rect.top + rect.height / 2 || e.clientX > rect.left + rect.width / 2;
+      grid.insertBefore(draggedCard, after ? targetCard.nextSibling : targetCard);
+      return;
+    }
+    const targetGrid = e.target.closest('.recurring-list');
+    if (targetGrid && container.contains(targetGrid) && draggedCard.parentElement !== targetGrid) {
+      clearDragStyles();
+      targetGrid.classList.add('drag-over-group');
+      const emptyHint = targetGrid.querySelector('.empty-state');
+      if (emptyHint) emptyHint.remove();
+      targetGrid.appendChild(draggedCard);
+    }
   });
 
   container.addEventListener('dragend', () => {
     if (!draggedCard) return;
     draggedCard.classList.remove('dragging');
-    container.querySelectorAll('.drag-over').forEach((n) => n.classList.remove('drag-over'));
-    const nextOrder = snapshotOrder();
+    clearDragStyles();
+    const nextSnap = snapshotOrder();
     draggedCard = null;
-    if (nextOrder && nextOrder !== initialOrder) {
+    if (nextSnap && nextSnap !== initialSnap) {
       persistTemplateOrder(container);
     }
   });
@@ -1392,18 +1650,27 @@ function wireTemplateListDrag(container) {
     if (!card || !container.contains(card)) return;
     e.preventDefault();
     draggedCard = card;
-    initialOrder = snapshotOrder();
+    initialSnap = snapshotOrder();
     card.classList.add('dragging');
     handle.setPointerCapture?.(e.pointerId);
 
     const onMove = (ev) => {
       if (!draggedCard) return;
       const elAtPoint = document.elementFromPoint(ev.clientX, ev.clientY);
-      const target = elAtPoint?.closest?.('.recurring-card');
-      if (!target || target === draggedCard || !container.contains(target)) return;
-      const rect = target.getBoundingClientRect();
-      const after = ev.clientY > rect.top + rect.height / 2;
-      container.insertBefore(draggedCard, after ? target.nextSibling : target);
+      const targetCard = elAtPoint?.closest?.('.recurring-card');
+      if (targetCard && targetCard !== draggedCard && container.contains(targetCard)) {
+        const grid = targetCard.parentElement;
+        const rect = targetCard.getBoundingClientRect();
+        const after = ev.clientY > rect.top + rect.height / 2;
+        grid.insertBefore(draggedCard, after ? targetCard.nextSibling : targetCard);
+        return;
+      }
+      const targetGrid = elAtPoint?.closest?.('.recurring-list');
+      if (targetGrid && container.contains(targetGrid) && draggedCard.parentElement !== targetGrid) {
+        const emptyHint = targetGrid.querySelector('.empty-state');
+        if (emptyHint) emptyHint.remove();
+        targetGrid.appendChild(draggedCard);
+      }
     };
 
     const onEnd = () => {
@@ -1412,9 +1679,10 @@ function wireTemplateListDrag(container) {
       handle.removeEventListener('pointercancel', onEnd);
       if (!draggedCard) return;
       draggedCard.classList.remove('dragging');
-      const nextOrder = snapshotOrder();
+      clearDragStyles();
+      const nextSnap = snapshotOrder();
       draggedCard = null;
-      if (nextOrder && nextOrder !== initialOrder) {
+      if (nextSnap && nextSnap !== initialSnap) {
         persistTemplateOrder(container);
       }
     };
@@ -1426,22 +1694,46 @@ function wireTemplateListDrag(container) {
 }
 
 async function persistTemplateOrder(container) {
-  const orderedIds = [...container.querySelectorAll('.recurring-card')]
-    .map((c) => c.dataset.recurringId)
-    .filter(Boolean);
-  if (orderedIds.length < 2) return;
+  const orderedEntries = [];
+  for (const grid of container.querySelectorAll('.recurring-list')) {
+    const groupName = grid.dataset.templateGroup || '';
+    for (const card of grid.querySelectorAll('.recurring-card')) {
+      const id = card.dataset.recurringId;
+      if (id) orderedEntries.push({ id, groupName });
+    }
+  }
+  if (!orderedEntries.length) return;
 
   const nowIso = new Date().toISOString();
+  const isFullView = state.templateGroupFilter === 'all';
   await updateFinanceConfig(
     (cfg) => {
       const list = cfg.recurring || [];
-      orderedIds.forEach((id, idx) => {
-        const rec = list.find((r) => r.id === id);
-        if (rec) {
-          rec.sort_order = idx + 1;
-          rec.updated_at = nowIso;
+      if (isFullView) {
+        orderedEntries.forEach(({ id, groupName }, idx) => {
+          const rec = list.find((r) => r.id === id);
+          if (rec) {
+            rec.sort_order = idx + 1;
+            rec.group_name = groupName;
+            rec.updated_at = nowIso;
+          }
+        });
+      } else {
+        const slots = orderedEntries
+          .map(({ id }) => list.find((r) => r.id === id)?.sort_order ?? 0)
+          .sort((a, b) => a - b);
+        for (let i = 1; i < slots.length; i += 1) {
+          if (slots[i] <= slots[i - 1]) slots[i] = slots[i - 1] + 1;
         }
-      });
+        orderedEntries.forEach(({ id, groupName }, idx) => {
+          const rec = list.find((r) => r.id === id);
+          if (rec) {
+            rec.sort_order = slots[idx];
+            rec.group_name = groupName;
+            rec.updated_at = nowIso;
+          }
+        });
+      }
     },
     'feat(finance): reorder templates via drag-and-drop',
     '模板顺序已保存',
@@ -1772,12 +2064,16 @@ function syncTxCurrencyAndTransferUi() {
 
 function renderTxTemplatePicker() {
   const box = el('txTemplatePicker');
+  const tabsBox = el('txTemplateGroupTabs');
   box.textContent = '';
-  const list = [...(state.config.recurring || [])]
+  tabsBox.textContent = '';
+
+  const allEnabled = [...(state.config.recurring || [])]
     .filter((r) => Number(r.enabled ?? 1) === 1)
     .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
 
-  if (!list.length) {
+  if (!allEnabled.length) {
+    tabsBox.classList.add('hidden');
     const empty = node('div', 'empty-state', '尚未配置可用模板。');
     const goBtn = node('button', 'btn-secondary btn-sm', '前往模版设置新增');
     goBtn.type = 'button';
@@ -1790,18 +2086,69 @@ function renderTxTemplatePicker() {
     return;
   }
 
+  const allGroups = getTemplateGroups();
+  const activeGroups = allGroups.filter((g) => allEnabled.some((r) => String(r.group_name || '').trim() === g));
+  const hasUngrouped = allEnabled.some((r) => !String(r.group_name || '').trim());
+
+  if (
+    state.txTemplateGroupFilter !== 'all'
+    && state.txTemplateGroupFilter !== UNGROUPED_TEMPLATE_KEY
+    && !activeGroups.includes(state.txTemplateGroupFilter)
+  ) {
+    state.txTemplateGroupFilter = 'all';
+  }
+  if (state.txTemplateGroupFilter === UNGROUPED_TEMPLATE_KEY && !hasUngrouped) {
+    state.txTemplateGroupFilter = 'all';
+  }
+
+  if (activeGroups.length > 0) {
+    tabsBox.classList.remove('hidden');
+    const tabItems = [
+      { key: 'all', label: `全部（${allEnabled.length}）` },
+      ...activeGroups.map((g) => ({
+        key: g,
+        label: `${g}（${allEnabled.filter((r) => String(r.group_name || '').trim() === g).length}）`,
+      })),
+    ];
+    if (hasUngrouped) {
+      tabItems.push({
+        key: UNGROUPED_TEMPLATE_KEY,
+        label: `未分组（${allEnabled.filter((r) => !String(r.group_name || '').trim()).length}）`,
+      });
+    }
+    for (const item of tabItems) {
+      const tabBtn = node('button', `chip-btn${state.txTemplateGroupFilter === item.key ? ' active' : ''}`, item.label);
+      tabBtn.type = 'button';
+      tabBtn.addEventListener('click', () => {
+        state.txTemplateGroupFilter = item.key;
+        renderTxTemplatePicker();
+      });
+      tabsBox.appendChild(tabBtn);
+    }
+  } else {
+    tabsBox.classList.add('hidden');
+  }
+
+  const list = state.txTemplateGroupFilter === 'all'
+    ? allEnabled
+    : state.txTemplateGroupFilter === UNGROUPED_TEMPLATE_KEY
+      ? allEnabled.filter((r) => !String(r.group_name || '').trim())
+      : allEnabled.filter((r) => String(r.group_name || '').trim() === state.txTemplateGroupFilter);
+
   const accMap = getAccountMap();
   const catMap = getCategoryMap();
   for (const rec of list) {
     const acc = accMap.get(rec.account_id);
     const toAcc = accMap.get(rec.to_account_id);
     const cat = catMap.get(rec.category_id);
+    const groupLabel = String(rec.group_name || '').trim();
 
     const btn = node('button', 'tx-template-item');
     btn.type = 'button';
     const info = node('div', 'tx-template-item-info');
     info.appendChild(node('strong', '', rec.name));
     const meta = [
+      groupLabel && state.txTemplateGroupFilter === 'all' ? `[${groupLabel}]` : '',
       TX_KIND_LABELS[rec.kind] || rec.kind,
       cat ? `${cat.group_name}/${cat.name}` : '',
       rec.kind === 'transfer' ? `${acc?.name || ''} → ${toAcc?.name || ''}` : (acc?.name || ''),
@@ -2589,6 +2936,19 @@ function openRecurringDialog(rec = null) {
 
   el('recName').value = rec?.name || '';
   el('recKind').value = rec?.kind || 'expense';
+
+  const recGroupSel = el('recGroup');
+  recGroupSel.textContent = '';
+  recGroupSel.appendChild(new Option('未分组', ''));
+  const tplGroups = getTemplateGroups();
+  for (const g of tplGroups) {
+    recGroupSel.appendChild(new Option(g, g));
+  }
+  const defaultGroup = rec
+    ? String(rec.group_name || '').trim()
+    : (state.templateGroupFilter !== 'all' && state.templateGroupFilter !== UNGROUPED_TEMPLATE_KEY ? state.templateGroupFilter : '');
+  recGroupSel.value = tplGroups.includes(defaultGroup) ? defaultGroup : '';
+
   const selectedRecAcc = el('recAccount').value;
   if (rec?.to_account_id) {
     toSel.value = rec.to_account_id;
@@ -2635,6 +2995,7 @@ async function saveRecurringForm(e) {
   const payload = {
     id: state.editingRecurringId || makeId('rec'),
     name,
+    group_name: el('recGroup').value || '',
     kind,
     category_id: kind === 'transfer' ? null : (el('recCategory').value || null),
     account_id: accountId,
@@ -2914,6 +3275,7 @@ function bindEvents() {
   });
 
   // Templates view
+  el('addTemplateGroupBtn').addEventListener('click', addTemplateGroup);
   el('addRecurringBtn').addEventListener('click', () => openRecurringDialog());
 
   // Settings view

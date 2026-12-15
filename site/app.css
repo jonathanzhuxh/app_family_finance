@@ -1787,6 +1787,56 @@ html, body {
   min-width: 0;
 }
 
+.chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.template-groups-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.template-group-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.template-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.template-group-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--heading);
+}
+
+.template-group-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.recurring-list.drag-over-group {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--radius);
+}
+
 /* ============================================================================
    Category Tree Two-Level Drag-and-Drop Reordering
    ============================================================================ */

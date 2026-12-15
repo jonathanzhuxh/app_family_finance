@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=7">
+  <link rel="stylesheet" href="./site/app.css?v=8">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=15"></script>
+  <script type="module" src="./site/app.js?v=16"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -337,10 +337,12 @@
             <p class="section-subtitle">预先设置常用收支模板，可拖拽卡片调整顺序（与「记一笔」模版列表同步），点击即可预填核对入账。</p>
           </div>
           <div class="section-actions">
+            <button type="button" id="addTemplateGroupBtn" class="btn-secondary">+ 新增模板分类</button>
             <button type="button" id="addRecurringBtn" class="btn-primary">+ 新增模板</button>
           </div>
         </header>
-        <div id="recurringList" class="recurring-list"></div>
+        <div id="templateGroupFilterBar" class="chip-bar" role="tablist" aria-label="按模板分类筛选"></div>
+        <div id="recurringList" class="template-groups-stack"></div>
       </section>
 
       <!-- 视图 7：其他设置 -->
@@ -426,6 +428,7 @@
 
       <div id="txTemplateSection" class="tx-template-section hidden">
         <p class="field-hint">点击下方已设好的记账模板，自动带入信息后核对保存：</p>
+        <div id="txTemplateGroupTabs" class="chip-bar hidden" role="tablist" aria-label="按模板分类筛选"></div>
         <div id="txTemplatePicker" class="tx-template-picker"></div>
       </div>
 
@@ -683,6 +686,10 @@
           </select>
         </label>
       </div>
+      <label class="field">
+        <span>模板分类</span>
+        <select id="recGroup"></select>
+      </label>
       <div class="form-row-3">
         <label class="field">
           <span>记账人</span>
