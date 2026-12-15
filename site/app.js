@@ -55,10 +55,11 @@ const state = {
   reportMonth: currentYm,
   reportYear: currentYm.slice(0, 4),
   matrixKind: 'expense',
+  matrixExcludeFixed: true,
   budgetMonth: currentYm,
   settingsCatKind: 'expense',
   editingTxId: null,
-  txKind: 'expense',
+  txKind: 'template',
   editingAccountId: null,
   editingAccountBalance: null,
   editingCategoryId: null,
@@ -760,9 +761,17 @@ function renderTrendsView() {
 
   // Category × Month comparison matrix
   const matrixKindLabel = state.matrixKind === 'income' ? '收入' : '支出';
+  const isExpenseMatrix = state.matrixKind === 'expense';
+  el('matrixExcludeFixedWrap').classList.toggle('hidden', !isExpenseMatrix);
+  el('matrixExcludeFixed').checked = state.matrixExcludeFixed;
   el('matrixTitle').textContent = isYear
     ? `${period} 年${matrixKindLabel}分类月度对比矩阵（SGD）`
     : `近 6 个月${matrixKindLabel}分类月度对比矩阵（SGD）`;
+  el('matrixSubtitle').textContent = !isExpenseMatrix
+    ? '按一级大类横向对比各月收入金额'
+    : (state.matrixExcludeFixed
+      ? '已排除「固定开支」大类，直观呈现各月日常弹性支出'
+      : '按一级大类横向对比各月支出金额（含固定开支与不含固定开支小计）');
   renderCategoryMatrix(allTxs, catMap, fxMap, series, state.matrixKind);
 
   // Member split
@@ -784,8 +793,14 @@ function renderCategoryMatrix(allTxs, catMap, fxMap, months, kind) {
   const box = el('reportCategoryMatrix');
   box.textContent = '';
   const matrix = buildCategoryMatrix(allTxs, catMap, fxMap, months, kind);
-  if (!matrix.rows.length) {
-    box.appendChild(node('div', 'empty-state', `该周期内暂无计入报表的${kind === 'income' ? '收入' : '支出'}数据。`));
+  const excludeFixed = kind === 'expense' && state.matrixExcludeFixed;
+  const visibleRows = excludeFixed ? matrix.rows.filter((r) => !r.isFixed) : matrix.rows;
+
+  if (!visibleRows.length) {
+    const msg = excludeFixed && matrix.hasFixed
+      ? '该周期内排除「固定开支」后暂无其他支出数据。'
+      : `该周期内暂无计入报表的${kind === 'income' ? '收入' : '支出'}数据。`;
+    box.appendChild(node('div', 'empty-state', msg));
     return;
   }
 
@@ -803,7 +818,7 @@ function renderCategoryMatrix(allTxs, catMap, fxMap, months, kind) {
   table.appendChild(thead);
 
   const tbody = document.createElement('tbody');
-  for (const row of matrix.rows) {
+  for (const row of visibleRows) {
     const tr = node('tr', row.isFixed ? 'matrix-row-fixed' : '');
     const nameTd = document.createElement('td');
     nameTd.textContent = row.group;
@@ -822,21 +837,9 @@ function renderCategoryMatrix(allTxs, catMap, fxMap, months, kind) {
   table.appendChild(tbody);
 
   const tfoot = document.createElement('tfoot');
-  const sumTr = document.createElement('tr');
-  sumTr.appendChild(node('td', '', kind === 'income' ? '全部收入合计' : '全部支出合计'));
-  for (const v of matrix.totals) {
-    const td = node('td', '', fmtCell(v));
-    td.title = formatMoney(v, 'SGD');
-    sumTr.appendChild(td);
-  }
-  const grandTd = node('td', 'matrix-total-col', fmtCell(matrix.grandTotal));
-  grandTd.title = formatMoney(matrix.grandTotal, 'SGD');
-  sumTr.appendChild(grandTd);
-  tfoot.appendChild(sumTr);
-
-  if (kind === 'expense' && matrix.hasFixed) {
+  if (excludeFixed) {
     const nfTr = node('tr', 'matrix-row-nonfixed');
-    nfTr.appendChild(node('td', '', '不含固定开支'));
+    nfTr.appendChild(node('td', '', '日常支出合计（不含固定开支）'));
     for (const v of matrix.nonFixedTotals) {
       const td = node('td', '', fmtCell(v));
       td.title = formatMoney(v, 'SGD');
@@ -846,6 +849,32 @@ function renderCategoryMatrix(allTxs, catMap, fxMap, months, kind) {
     nfGrand.title = formatMoney(matrix.nonFixedGrandTotal, 'SGD');
     nfTr.appendChild(nfGrand);
     tfoot.appendChild(nfTr);
+  } else {
+    const sumTr = document.createElement('tr');
+    sumTr.appendChild(node('td', '', kind === 'income' ? '全部收入合计' : '全部支出合计'));
+    for (const v of matrix.totals) {
+      const td = node('td', '', fmtCell(v));
+      td.title = formatMoney(v, 'SGD');
+      sumTr.appendChild(td);
+    }
+    const grandTd = node('td', 'matrix-total-col', fmtCell(matrix.grandTotal));
+    grandTd.title = formatMoney(matrix.grandTotal, 'SGD');
+    sumTr.appendChild(grandTd);
+    tfoot.appendChild(sumTr);
+
+    if (kind === 'expense' && matrix.hasFixed) {
+      const nfTr = node('tr', 'matrix-row-nonfixed');
+      nfTr.appendChild(node('td', '', '不含固定开支'));
+      for (const v of matrix.nonFixedTotals) {
+        const td = node('td', '', fmtCell(v));
+        td.title = formatMoney(v, 'SGD');
+        nfTr.appendChild(td);
+      }
+      const nfGrand = node('td', 'matrix-total-col', fmtCell(matrix.nonFixedGrandTotal));
+      nfGrand.title = formatMoney(matrix.nonFixedGrandTotal, 'SGD');
+      nfTr.appendChild(nfGrand);
+      tfoot.appendChild(nfTr);
+    }
   }
 
   table.appendChild(tfoot);
@@ -1348,8 +1377,167 @@ function renderSettingsView() {
 }
 
 // ============================================================================
+// Shared Cascading Select Helpers (Account & Category)
+// ============================================================================
+
+const PREFERRED_CURRENCY_ORDER = ['SGD', 'CNY', 'USD', 'MYR', 'JPY'];
+
+function populateCurrencyFilter(sel, preferred = 'all') {
+  const curSet = new Set();
+  for (const a of (state.config.accounts || [])) {
+    if (!Number(a.archived) && a.currency) {
+      curSet.add(String(a.currency).toUpperCase());
+    }
+  }
+  const prefUpper = preferred && preferred !== 'all' ? String(preferred).toUpperCase() : 'all';
+  if (prefUpper !== 'all') curSet.add(prefUpper);
+
+  const ordered = [
+    ...PREFERRED_CURRENCY_ORDER.filter((c) => curSet.has(c)),
+    ...[...curSet].filter((c) => !PREFERRED_CURRENCY_ORDER.includes(c)).sort(),
+  ];
+
+  sel.textContent = '';
+  sel.appendChild(new Option('全部币种', 'all'));
+  for (const c of ordered) {
+    sel.appendChild(new Option(c, c));
+  }
+  sel.value = ordered.includes(prefUpper) ? prefUpper : 'all';
+}
+
+function populateFilteredAccounts(
+  sel,
+  { owner = 'all', currency = 'all', accountType = 'all', includeAccountId = null, preferredId = '' } = {},
+) {
+  const filtered = (state.config.accounts || [])
+    .filter((a) => {
+      if (Number(a.archived) && a.id !== includeAccountId) return false;
+      if (owner && owner !== 'all' && a.owner !== owner) return false;
+      if (currency && currency !== 'all' && String(a.currency || '').toUpperCase() !== currency) return false;
+      if (accountType && accountType !== 'all' && a.account_type !== accountType) return false;
+      return true;
+    })
+    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+
+  sel.textContent = '';
+  if (!filtered.length) {
+    const emptyOpt = new Option('当前筛选下无匹配账户', '');
+    emptyOpt.disabled = true;
+    sel.appendChild(emptyOpt);
+    sel.value = '';
+    return;
+  }
+
+  for (const a of filtered) {
+    sel.appendChild(new Option(`${a.name} (${a.currency})`, a.id));
+  }
+  if (preferredId && filtered.some((a) => a.id === preferredId)) {
+    sel.value = preferredId;
+  } else {
+    sel.value = filtered[0].id;
+  }
+}
+
+function populateCascadingCategories(
+  groupSel,
+  subSel,
+  kind,
+  { preferredCatId = '', preferredGroup = '', includeCategoryId = null } = {},
+) {
+  const cats = (state.config.categories || [])
+    .filter((c) => c.kind === kind && (!Number(c.archived) || (includeCategoryId && c.id === includeCategoryId)))
+    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+
+  const byGroup = new Map();
+  for (const c of cats) {
+    const g = c.group_name || '未分组';
+    if (!byGroup.has(g)) byGroup.set(g, []);
+    byGroup.get(g).push(c);
+  }
+
+  groupSel.textContent = '';
+  subSel.textContent = '';
+
+  if (!byGroup.size) {
+    const gOpt = new Option('暂无大类', '');
+    gOpt.disabled = true;
+    groupSel.appendChild(gOpt);
+    const sOpt = new Option('暂无二级分类', '');
+    sOpt.disabled = true;
+    subSel.appendChild(sOpt);
+    return;
+  }
+
+  const groups = [...byGroup.keys()];
+  for (const g of groups) {
+    groupSel.appendChild(new Option(g, g));
+  }
+
+  let targetGroup = '';
+  if (preferredCatId) {
+    const matched = cats.find((c) => c.id === preferredCatId);
+    if (matched) targetGroup = matched.group_name || '未分组';
+  }
+  if (!targetGroup && preferredGroup && byGroup.has(preferredGroup)) {
+    targetGroup = preferredGroup;
+  }
+  if (!targetGroup) {
+    targetGroup = groups[0];
+  }
+  groupSel.value = targetGroup;
+
+  const subItems = byGroup.get(targetGroup) || [];
+  for (const c of subItems) {
+    subSel.appendChild(new Option(c.name, c.id));
+  }
+  if (preferredCatId && subItems.some((c) => c.id === preferredCatId)) {
+    subSel.value = preferredCatId;
+  } else if (subItems.length) {
+    subSel.value = subItems[0].id;
+  }
+}
+
+function applyAccountFiltersFor(memberSel, currencySel, typeSel, accId, fallbackMember) {
+  const acc = accId ? getAccountMap().get(accId) : null;
+  if (acc) {
+    memberSel.value = (acc.owner === 'Z' || acc.owner === 'S') ? acc.owner : fallbackMember;
+    populateCurrencyFilter(currencySel, acc.currency || 'all');
+    typeSel.value = acc.account_type || 'all';
+  } else {
+    memberSel.value = fallbackMember;
+    populateCurrencyFilter(currencySel, 'all');
+    typeSel.value = 'all';
+  }
+}
+
+// ============================================================================
 // Dialog 1: Quick Entry / Edit Transaction
 // ============================================================================
+
+function syncTxAccountDropdown(preferredId = '') {
+  const editingTx = state.editingTxId
+    ? getAllTransactions().find((t) => t.id === state.editingTxId)
+    : null;
+  populateFilteredAccounts(el('txAccount'), {
+    owner: el('txMemberFilter').value,
+    currency: el('txCurrencyFilter').value,
+    accountType: el('txAccountTypeFilter').value,
+    includeAccountId: editingTx?.account_id || null,
+    preferredId: preferredId || el('txAccount').value,
+  });
+}
+
+function syncTxCategoryDropdowns(preferredCatId = '', preferredGroup = '') {
+  if (state.txKind !== 'expense' && state.txKind !== 'income') return;
+  const editingTx = state.editingTxId
+    ? getAllTransactions().find((t) => t.id === state.editingTxId)
+    : null;
+  populateCascadingCategories(el('txCategoryGroup'), el('txCategoryId'), state.txKind, {
+    preferredCatId,
+    preferredGroup,
+    includeCategoryId: editingTx?.category_id || null,
+  });
+}
 
 function openTxDialog(tx = null, preset = {}) {
   if (tx?.kind === 'balance_update') {
@@ -1362,7 +1550,7 @@ function openTxDialog(tx = null, preset = {}) {
   }
 
   state.editingTxId = tx ? tx.id : null;
-  state.txKind = tx ? tx.kind : (preset.kind || 'expense');
+  state.txKind = tx ? tx.kind : (preset.kind || 'template');
 
   el('txDialogTitle').textContent = tx
     ? '编辑流水'
@@ -1372,29 +1560,36 @@ function openTxDialog(tx = null, preset = {}) {
   el('txSaveContinueBtn').classList.toggle('hidden', Boolean(tx));
   el('txTemplateTab').classList.toggle('hidden', Boolean(tx));
 
-  // Populate accounts
+  // Populate transfer destination accounts (all active accounts, since transfers can cross owner/currency/type)
   const activeAccounts = (state.config.accounts || [])
     .filter((a) => !Number(a.archived) || (tx && (a.id === tx.account_id || a.id === tx.to_account_id)))
     .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
 
-  const accSel = el('txAccount');
   const toAccSel = el('txToAccount');
-  accSel.textContent = '';
   toAccSel.textContent = '';
   for (const a of activeAccounts) {
-    const text = `${a.name} (${a.currency})`;
-    accSel.appendChild(new Option(text, a.id));
-    toAccSel.appendChild(new Option(text, a.id));
+    toAccSel.appendChild(new Option(`${a.name} (${a.currency})`, a.id));
   }
 
-  const defaultAcc = preset.accountId || tx?.account_id || activeAccounts[0]?.id || '';
-  accSel.value = defaultAcc;
+  // Initialize cascading filters for primary account
+  const targetAccId = preset.accountId || tx?.account_id || '';
+  const fallbackMember = (tx?.created_by === 'Z' || tx?.created_by === 'S') ? tx.created_by : state.member;
+  applyAccountFiltersFor(
+    el('txMemberFilter'),
+    el('txCurrencyFilter'),
+    el('txAccountTypeFilter'),
+    targetAccId,
+    fallbackMember,
+  );
+  syncTxAccountDropdown(targetAccId);
+
+  const selectedAccId = el('txAccount').value;
   if (tx?.to_account_id) {
     toAccSel.value = tx.to_account_id;
   } else if (preset.toAccountId) {
     toAccSel.value = preset.toAccountId;
   } else if (activeAccounts.length > 1) {
-    toAccSel.value = activeAccounts.find((a) => a.id !== defaultAcc)?.id || activeAccounts[0].id;
+    toAccSel.value = activeAccounts.find((a) => a.id !== selectedAccId)?.id || activeAccounts[0].id;
   }
 
   el('txAmount').value = tx ? String(tx.amount) : (preset.amount != null ? String(preset.amount) : '');
@@ -1403,12 +1598,13 @@ function openTxDialog(tx = null, preset = {}) {
     : (preset.toAmount != null ? String(preset.toAmount) : '');
   el('txDate').value = tx ? tx.tx_date : todayIsoDate();
   el('txNote').value = tx ? (tx.note || '') : (preset.note || '');
-  el('txCategoryId').value = tx?.category_id || preset.categoryId || '';
 
   renderQuickNoteChips();
-  syncTxKindUi();
+  syncTxKindUi(tx?.category_id || preset.categoryId || '');
   el('txDialog').showModal();
-  setTimeout(() => el('txAmount').focus(), 40);
+  if (state.txKind !== 'template') {
+    setTimeout(() => el('txAmount').focus(), 40);
+  }
 }
 
 function renderQuickNoteChips() {
@@ -1426,47 +1622,6 @@ function renderQuickNoteChips() {
       inp.focus();
     });
     box.appendChild(btn);
-  }
-}
-
-function renderTxCategoryPicker() {
-  const picker = el('txCategoryPicker');
-  picker.textContent = '';
-  if (state.txKind !== 'expense' && state.txKind !== 'income') return;
-
-  const currentId = el('txCategoryId').value;
-  const cats = (state.config.categories || [])
-    .filter((c) => c.kind === state.txKind && (!Number(c.archived) || c.id === currentId))
-    .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
-
-  if (!cats.some((c) => c.id === currentId) && cats.length) {
-    el('txCategoryId').value = cats[0].id;
-  }
-  const selectedId = el('txCategoryId').value;
-
-  const byGroup = new Map();
-  for (const c of cats) {
-    const arr = byGroup.get(c.group_name) || [];
-    arr.push(c);
-    byGroup.set(c.group_name, arr);
-  }
-
-  for (const [groupName, items] of byGroup.entries()) {
-    const block = node('div', 'cat-group-block');
-    block.appendChild(node('div', 'cat-group-label', groupName));
-    const row = node('div', 'cat-chip-row');
-    for (const c of items) {
-      const chip = node('button', `cat-chip${c.id === selectedId ? ' active' : ''}`, c.name);
-      chip.type = 'button';
-      chip.addEventListener('click', () => {
-        el('txCategoryId').value = c.id;
-        picker.querySelectorAll('.cat-chip').forEach((b) => b.classList.remove('active'));
-        chip.classList.add('active');
-      });
-      row.appendChild(chip);
-    }
-    block.appendChild(row);
-    picker.appendChild(block);
   }
 }
 
@@ -1537,20 +1692,26 @@ function renderTxTemplatePicker() {
     btn.addEventListener('click', () => {
       state.txKind = rec.kind || 'expense';
       el('txDialogTitle').textContent = `模板记账 · ${rec.name}`;
-      if (rec.account_id) el('txAccount').value = rec.account_id;
+      applyAccountFiltersFor(
+        el('txMemberFilter'),
+        el('txCurrencyFilter'),
+        el('txAccountTypeFilter'),
+        rec.account_id || '',
+        state.member,
+      );
+      syncTxAccountDropdown(rec.account_id || '');
       if (rec.to_account_id) el('txToAccount').value = rec.to_account_id;
-      el('txCategoryId').value = rec.category_id || '';
       el('txAmount').value = rec.amount != null ? String(rec.amount) : '';
       el('txToAmount').value = rec.to_amount != null ? String(rec.to_amount) : '';
       el('txNote').value = rec.note || rec.name || '';
-      syncTxKindUi();
+      syncTxKindUi(rec.category_id || '');
       setTimeout(() => el('txAmount').focus(), 20);
     });
     box.appendChild(btn);
   }
 }
 
-function syncTxKindUi() {
+function syncTxKindUi(preferredCatId = '') {
   document.querySelectorAll('#txKindTabs .kind-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.kind === state.txKind);
   });
@@ -1565,7 +1726,7 @@ function syncTxKindUi() {
   el('txAccountLabel').textContent = isTransfer ? '转出账户' : '账户';
   el('txToAccountField').classList.toggle('hidden', !isTransfer);
   el('txCategorySection').classList.toggle('hidden', isTransfer);
-  renderTxCategoryPicker();
+  syncTxCategoryDropdowns(preferredCatId || el('txCategoryId').value);
   syncTxCurrencyAndTransferUi();
 }
 
@@ -1638,6 +1799,7 @@ async function saveTransaction({ keepOpen = false } = {}) {
     ? existingRate
     : (fxMap.get(currencyCode) ?? 1.0);
 
+  const selectedMember = el('txMemberFilter').value;
   const event = {
     op: 'upsert',
     id: state.editingTxId || makeId('tx'),
@@ -1653,7 +1815,7 @@ async function saveTransaction({ keepOpen = false } = {}) {
     to_amount: toAmount,
     to_currency: toCurrency,
     note: el('txNote').value.trim(),
-    created_by: existing?.created_by || state.member,
+    created_by: (selectedMember === 'Z' || selectedMember === 'S') ? selectedMember : (existing?.created_by || state.member),
     include_in_stats: existing ? Number(existing.include_in_stats ?? 1) : 1,
     include_in_budget: existing ? Number(existing.include_in_budget ?? 1) : 1,
     updated_at: nowIso,
@@ -2243,7 +2405,25 @@ async function deleteBudget() {
   if (ok) el('budgetDialog').close();
 }
 
-function syncRecurringFormUi() {
+function syncRecAccountDropdown(preferredId = '') {
+  populateFilteredAccounts(el('recAccount'), {
+    owner: el('recMemberFilter').value,
+    currency: el('recCurrencyFilter').value,
+    accountType: el('recAccountTypeFilter').value,
+    preferredId: preferredId || el('recAccount').value,
+  });
+}
+
+function syncRecCategoryDropdowns(preferredCatId = '', preferredGroup = '') {
+  const kind = el('recKind').value;
+  if (kind === 'transfer') return;
+  populateCascadingCategories(el('recCategoryGroup'), el('recCategory'), kind, {
+    preferredCatId,
+    preferredGroup,
+  });
+}
+
+function syncRecurringFormUi(preferredCatId = '') {
   const kind = el('recKind').value;
   const isTransfer = kind === 'transfer';
   el('recAccountLabel').textContent = isTransfer ? '转出账户' : '账户';
@@ -2255,12 +2435,7 @@ function syncRecurringFormUi() {
   el('recCurrencyTag').textContent = acc?.currency || 'SGD';
 
   if (!isTransfer) {
-    const sel = el('recCategory');
-    const prev = sel.value;
-    sel.textContent = '';
-    const cats = (state.config.categories || []).filter((c) => c.kind === kind && !Number(c.archived));
-    for (const c of cats) sel.appendChild(new Option(`${c.group_name} · ${c.name}`, c.id));
-    if (cats.some((c) => c.id === prev)) sel.value = prev;
+    syncRecCategoryDropdowns(preferredCatId || el('recCategory').value);
   }
 }
 
@@ -2273,21 +2448,33 @@ function openRecurringDialog(rec = null) {
   const accs = (state.config.accounts || [])
     .filter((a) => !Number(a.archived))
     .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
-  const accSel = el('recAccount');
   const toSel = el('recToAccount');
-  accSel.textContent = '';
   toSel.textContent = '';
   for (const a of accs) {
-    accSel.appendChild(new Option(`${a.name} (${a.currency})`, a.id));
     toSel.appendChild(new Option(`${a.name} (${a.currency})`, a.id));
   }
 
+  applyAccountFiltersFor(
+    el('recMemberFilter'),
+    el('recCurrencyFilter'),
+    el('recAccountTypeFilter'),
+    rec?.account_id || '',
+    state.member,
+  );
+  syncRecAccountDropdown(rec?.account_id || '');
+
   el('recName').value = rec?.name || '';
   el('recKind').value = rec?.kind || 'expense';
-  el('recAccount').value = rec?.account_id || accs[0]?.id || '';
-  el('recToAccount').value = rec?.to_account_id || accs[1]?.id || accs[0]?.id || '';
-  syncRecurringFormUi();
-  if (rec?.category_id) el('recCategory').value = rec.category_id;
+  const selectedRecAcc = el('recAccount').value;
+  if (rec?.to_account_id) {
+    toSel.value = rec.to_account_id;
+  } else if (accs.length > 1) {
+    toSel.value = accs.find((a) => a.id !== selectedRecAcc)?.id || accs[0].id;
+  } else {
+    toSel.value = accs[0]?.id || '';
+  }
+
+  syncRecurringFormUi(rec?.category_id || '');
   el('recAmount').value = rec ? String(rec.amount) : '';
   el('recToAmount').value = rec && rec.to_amount != null ? String(rec.to_amount) : '';
   el('recNote').value = rec?.note || '';
@@ -2307,6 +2494,11 @@ async function saveRecurringForm(e) {
   const kind = el('recKind').value;
   const accountId = el('recAccount').value;
   const acc = getAccountMap().get(accountId);
+  if (!accountId || !acc) {
+    el('recurringFormError').textContent = '请选择有效账户。';
+    el('recurringFormError').classList.remove('hidden');
+    return;
+  }
   const toAccountId = kind === 'transfer' ? el('recToAccount').value : null;
   const toAcc = toAccountId ? getAccountMap().get(toAccountId) : null;
   const rawTo = el('recToAmount').value.trim();
@@ -2560,6 +2752,10 @@ function bindEvents() {
       renderTrendsView();
     });
   });
+  el('matrixExcludeFixed').addEventListener('change', (e) => {
+    state.matrixExcludeFixed = e.target.checked;
+    renderTrendsView();
+  });
   el('reportPrevBtn').addEventListener('click', () => {
     if (state.reportMode === 'year') state.reportYear = String(Number(state.reportYear) - 1);
     else state.reportMonth = shiftYearMonth(state.reportMonth, -1);
@@ -2615,6 +2811,15 @@ function bindEvents() {
       syncTxKindUi();
     });
   });
+  for (const id of ['txMemberFilter', 'txCurrencyFilter', 'txAccountTypeFilter']) {
+    el(id).addEventListener('change', () => {
+      syncTxAccountDropdown();
+      syncTxCurrencyAndTransferUi();
+    });
+  }
+  el('txCategoryGroup').addEventListener('change', () => {
+    syncTxCategoryDropdowns('', el('txCategoryGroup').value);
+  });
   el('txAccount').addEventListener('change', syncTxCurrencyAndTransferUi);
   el('txToAccount').addEventListener('change', syncTxCurrencyAndTransferUi);
   el('txAmount').addEventListener('input', syncTxCurrencyAndTransferUi);
@@ -2637,8 +2842,17 @@ function bindEvents() {
   el('budgetScopeType').addEventListener('change', syncBudgetScopeUi);
   el('budgetForm').addEventListener('submit', saveBudgetForm);
   el('budgetDeleteBtn').addEventListener('click', deleteBudget);
-  el('recKind').addEventListener('change', syncRecurringFormUi);
-  el('recAccount').addEventListener('change', syncRecurringFormUi);
+  for (const id of ['recMemberFilter', 'recCurrencyFilter', 'recAccountTypeFilter']) {
+    el(id).addEventListener('change', () => {
+      syncRecAccountDropdown();
+      syncRecurringFormUi();
+    });
+  }
+  el('recCategoryGroup').addEventListener('change', () => {
+    syncRecCategoryDropdowns('', el('recCategoryGroup').value);
+  });
+  el('recKind').addEventListener('change', () => syncRecurringFormUi());
+  el('recAccount').addEventListener('change', () => syncRecurringFormUi());
   el('recurringForm').addEventListener('submit', saveRecurringForm);
   el('recDeleteBtn').addEventListener('click', deleteRecurring);
 }

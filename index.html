@@ -22,9 +22,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
-  <link rel="stylesheet" href="./site/app.css?v=5">
+  <link rel="stylesheet" href="./site/app.css?v=6">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=12"></script>
+  <script type="module" src="./site/app.js?v=13"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -257,11 +257,17 @@
           <div class="panel-head">
             <div>
               <h2 class="panel-title" id="matrixTitle">分类月度对比矩阵（SGD）</h2>
-              <p class="panel-sub">按一级大类横向对比各月金额，底部自动对比「全部合计」与「不含固定开支合计」</p>
+              <p class="panel-sub" id="matrixSubtitle">按一级大类横向对比各月金额，默认排除「固定开支」聚焦日常弹性消费</p>
             </div>
-            <div class="segmented compact" role="group" aria-label="矩阵收支方向">
-              <button type="button" class="seg-btn active" data-matrix-kind="expense">支出大类</button>
-              <button type="button" class="seg-btn" data-matrix-kind="income">收入大类</button>
+            <div class="matrix-controls">
+              <label class="matrix-toggle-pill" id="matrixExcludeFixedWrap">
+                <input type="checkbox" id="matrixExcludeFixed" checked>
+                <span>排除固定开支</span>
+              </label>
+              <div class="segmented compact" role="group" aria-label="矩阵收支方向">
+                <button type="button" class="seg-btn active" data-matrix-kind="expense">支出大类</button>
+                <button type="button" class="seg-btn" data-matrix-kind="income">收入大类</button>
+              </div>
             </div>
           </div>
           <div id="reportCategoryMatrix" class="matrix-scroll"></div>
@@ -412,10 +418,10 @@
       </header>
 
       <div class="tx-kind-tabs" id="txKindTabs" role="group" aria-label="交易类型">
-        <button type="button" class="kind-tab active" data-kind="expense">支出</button>
+        <button type="button" class="kind-tab active" data-kind="template" id="txTemplateTab">模版</button>
+        <button type="button" class="kind-tab" data-kind="expense">支出</button>
         <button type="button" class="kind-tab" data-kind="income">收入</button>
         <button type="button" class="kind-tab" data-kind="transfer">转账</button>
-        <button type="button" class="kind-tab" data-kind="template" id="txTemplateTab">模版</button>
       </div>
 
       <div id="txTemplateSection" class="tx-template-section hidden">
@@ -427,6 +433,30 @@
       <div class="amount-hero">
         <span class="amount-currency-tag" id="txCurrencyTag">SGD</span>
         <input type="number" id="txAmount" step="0.01" inputmode="decimal" placeholder="0.00" required aria-label="金额">
+      </div>
+
+      <div class="form-row-3">
+        <label class="field">
+          <span>记账人</span>
+          <select id="txMemberFilter">
+            <option value="Z">Z</option>
+            <option value="S">S</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>币种</span>
+          <select id="txCurrencyFilter"></select>
+        </label>
+        <label class="field">
+          <span>账户类型</span>
+          <select id="txAccountTypeFilter">
+            <option value="all">全部类型</option>
+            <option value="cash">现金</option>
+            <option value="debit">借记账户</option>
+            <option value="credit">信用账户</option>
+            <option value="asset">资产账户</option>
+          </select>
+        </label>
       </div>
 
       <div class="form-row-2">
@@ -451,10 +481,15 @@
         </label>
       </div>
 
-      <div class="field" id="txCategorySection">
-        <span>分类</span>
-        <div class="category-picker" id="txCategoryPicker"></div>
-        <input type="hidden" id="txCategoryId">
+      <div class="form-row-2" id="txCategorySection">
+        <label class="field">
+          <span>一级大类</span>
+          <select id="txCategoryGroup"></select>
+        </label>
+        <label class="field">
+          <span>二级分类</span>
+          <select id="txCategoryId"></select>
+        </label>
       </div>
 
       <div class="field">
@@ -648,6 +683,30 @@
           </select>
         </label>
       </div>
+      <div class="form-row-3">
+        <label class="field">
+          <span>记账人</span>
+          <select id="recMemberFilter">
+            <option value="all">全部成员</option>
+            <option value="Z">Z</option>
+            <option value="S">S</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>币种</span>
+          <select id="recCurrencyFilter"></select>
+        </label>
+        <label class="field">
+          <span>账户类型</span>
+          <select id="recAccountTypeFilter">
+            <option value="all">全部类型</option>
+            <option value="cash">现金</option>
+            <option value="debit">借记账户</option>
+            <option value="credit">信用账户</option>
+            <option value="asset">资产账户</option>
+          </select>
+        </label>
+      </div>
       <div class="form-row-2">
         <label class="field">
           <span id="recAccountLabel">账户</span>
@@ -657,8 +716,14 @@
           <span>转入账户</span>
           <select id="recToAccount"></select>
         </label>
-        <label class="field" id="recCategoryField">
-          <span>分类</span>
+      </div>
+      <div class="form-row-2" id="recCategoryField">
+        <label class="field">
+          <span>一级大类</span>
+          <select id="recCategoryGroup"></select>
+        </label>
+        <label class="field">
+          <span>二级分类</span>
           <select id="recCategory"></select>
         </label>
       </div>
