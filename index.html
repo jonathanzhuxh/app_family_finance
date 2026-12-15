@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
   <link rel="stylesheet" href="./site/app.css?v=3">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=4"></script>
+  <script type="module" src="./site/app.js?v=5"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -498,7 +498,13 @@
       </div>
       <label class="field">
         <span>币种</span>
-        <input type="text" id="accCurrency" required value="SGD" maxlength="8" placeholder="SGD / CNY / USD">
+        <select id="accCurrency" required>
+          <option value="SGD">SGD · 新加坡元</option>
+          <option value="CNY">CNY · 人民币</option>
+          <option value="USD">USD · 美元</option>
+          <option value="MYR">MYR · 马来西亚林吉特</option>
+          <option value="JPY">JPY · 日元</option>
+        </select>
       </label>
       <div class="form-row-2">
         <label class="field">

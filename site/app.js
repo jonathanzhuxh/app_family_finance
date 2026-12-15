@@ -1459,8 +1459,30 @@ function openAccountDialog(acc = null, balanceInfo = null) {
   el('accName').value = acc?.name || '';
   el('accOwner').value = acc?.owner === 'S' ? 'S' : (acc?.owner === 'Z' ? 'Z' : state.member);
   el('accType').value = ['cash', 'debit', 'credit', 'asset'].includes(acc?.account_type) ? acc.account_type : 'debit';
-  const cur = acc?.currency || 'SGD';
-  el('accCurrency').value = cur;
+  const cur = String(acc?.currency || 'SGD').toUpperCase();
+  const curSel = el('accCurrency');
+  const commonCurrencies = [
+    ['SGD', 'SGD · 新加坡元'],
+    ['CNY', 'CNY · 人民币'],
+    ['USD', 'USD · 美元'],
+    ['MYR', 'MYR · 马来西亚林吉特'],
+    ['JPY', 'JPY · 日元'],
+  ];
+  const seen = new Set();
+  curSel.textContent = '';
+  for (const [code, label] of commonCurrencies) {
+    seen.add(code);
+    curSel.appendChild(new Option(label, code));
+  }
+  for (const fx of state.config.fx_rates || []) {
+    const code = String(fx.currency || '').toUpperCase();
+    if (code && !seen.has(code)) {
+      seen.add(code);
+      curSel.appendChild(new Option(code, code));
+    }
+  }
+  if (!seen.has(cur)) curSel.appendChild(new Option(cur, cur));
+  curSel.value = cur;
   el('accBalanceCurrency').textContent = cur;
   el('accBalance').value = acc && resolvedBal !== null ? String(resolvedBal) : '';
   el('accBalanceDate').value = todayIsoDate();
@@ -2089,7 +2111,7 @@ function bindEvents() {
   el('txDeleteBtn').addEventListener('click', deleteCurrentTransaction);
 
   // Other dialog forms
-  el('accCurrency').addEventListener('input', (e) => {
+  el('accCurrency').addEventListener('change', (e) => {
     el('accBalanceCurrency').textContent = (e.target.value.trim().toUpperCase() || 'SGD');
   });
   el('accountForm').addEventListener('submit', saveAccountForm);
