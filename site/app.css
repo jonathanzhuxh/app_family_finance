@@ -1808,3 +1808,10 @@ html, body {
   height: 28px;
   font-size: 14px;
 }
+
+.cat-tree-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}

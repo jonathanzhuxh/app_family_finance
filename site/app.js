@@ -961,6 +961,16 @@ function renderCategoriesView() {
     left.appendChild(node('span', 'cat-tree-count', `${children.length} 项`));
     summary.appendChild(left);
 
+    const headActions = node('div', 'cat-tree-head-actions');
+    const renameGrpBtn = node('button', 'btn-ghost btn-sm', '改名');
+    renameGrpBtn.type = 'button';
+    renameGrpBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      renameCategoryGroup(state.settingsCatKind, groupName);
+    });
+    headActions.appendChild(renameGrpBtn);
+
     const addSubBtn = node('button', 'btn-ghost btn-sm', '+ 添加子类');
     addSubBtn.type = 'button';
     addSubBtn.addEventListener('click', (e) => {
@@ -968,7 +978,8 @@ function renderCategoriesView() {
       e.stopPropagation();
       openCategoryDialog(null, { kind: state.settingsCatKind, group_name: groupName });
     });
-    summary.appendChild(addSubBtn);
+    headActions.appendChild(addSubBtn);
+    summary.appendChild(headActions);
     details.appendChild(summary);
 
     const childrenBox = node('div', 'cat-tree-children');
@@ -1931,6 +1942,79 @@ async function saveCategoryForm(e) {
   if (ok) el('categoryDialog').close();
 }
 
+async function addCategoryGroup() {
+  const kind = state.settingsCatKind;
+  const kindLabel = kind === 'income' ? '收入' : '支出';
+  const groupName = (prompt(`请输入新的${kindLabel}大类名称（例如：育儿、旅行、投资）：`) || '').trim();
+  if (!groupName) return;
+  if (groupName.length > 24) {
+    showToast('大类名称请控制在 24 字以内', true);
+    return;
+  }
+  const exists = (state.config.categories || []).some((c) => c.kind === kind && c.group_name === groupName);
+  if (exists) {
+    showToast(`${kindLabel}大类「${groupName}」已存在`, true);
+    return;
+  }
+  const firstLeafRaw = prompt(`请为「${groupName}」输入首个二级分类名称（留空默认「常规」）：`, '');
+  if (firstLeafRaw === null) return;
+  const firstLeaf = firstLeafRaw.trim() || '常规';
+
+  const sameKindCats = (state.config.categories || []).filter((c) => c.kind === kind);
+  const baseDefault = kind === 'income' ? 1000 : 10;
+  const nextOrder = Math.max(baseDefault, ...sameKindCats.map((c) => Number(c.sort_order || baseDefault))) + 10;
+  const payload = {
+    id: makeId('cat'),
+    kind,
+    group_name: groupName,
+    name: firstLeaf.slice(0, 24),
+    sort_order: nextOrder,
+    archived: 0,
+    updated_at: new Date().toISOString(),
+  };
+
+  await updateFinanceConfig(
+    (cfg) => {
+      cfg.categories = cfg.categories || [];
+      cfg.categories.push(payload);
+    },
+    `feat(finance): add category group ${groupName}/${payload.name}`,
+    `已新增大类「${groupName}」`,
+  );
+}
+
+async function renameCategoryGroup(kind, oldName) {
+  const nextRaw = prompt(`修改大类「${oldName}」的名称：`, oldName);
+  if (nextRaw === null) return;
+  const newName = nextRaw.trim();
+  if (!newName || newName === oldName) return;
+  if (newName.length > 24) {
+    showToast('大类名称请控制在 24 字以内', true);
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  await updateFinanceConfig(
+    (cfg) => {
+      for (const cat of cfg.categories || []) {
+        if (cat.kind === kind && cat.group_name === oldName) {
+          cat.group_name = newName;
+          cat.updated_at = nowIso;
+        }
+      }
+      if (kind === 'expense') {
+        for (const b of cfg.budgets || []) {
+          if (b.scope_type === 'group' && b.scope_key === oldName) {
+            b.scope_key = newName;
+            b.updated_at = nowIso;
+          }
+        }
+      }
+    },
+    `feat(finance): rename category group ${oldName} -> ${newName}`,
+    `大类已更名为「${newName}」`,
+  );
+}
+
 function syncBudgetScopeUi() {
   const scopeType = el('budgetScopeType').value;
   const field = el('budgetScopeKeyField');
@@ -2355,6 +2439,7 @@ function bindEvents() {
   el('addBudgetBtn').addEventListener('click', () => openBudgetDialog());
 
   // Categories view
+  el('addCategoryGroupBtn').addEventListener('click', addCategoryGroup);
   el('addCategoryBtn').addEventListener('click', () => openCategoryDialog());
   document.querySelectorAll('[data-cat-kind]').forEach((btn) => {
     btn.addEventListener('click', () => {
