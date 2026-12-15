@@ -1,4 +1,4 @@
-import { clearSession, readSession } from '/family/session.js?v=2';
+import { clearSession, readSession } from '/family/session.js?v=3';
 import { deriveFamilyTokenKey, loadFamilyWriteToken } from '/family/write-token.js?v=1';
 import {
   FamilyGitHubStore,
@@ -6,7 +6,7 @@ import {
   loadSqlJs,
   parseJsonl,
   queryRows,
-} from '/family/family-db.js?v=2';
+} from '/family/family-db.js?v=3';
 import {
   ACCOUNT_TYPE_MAP,
   ACCOUNT_TYPES,
@@ -2339,35 +2339,87 @@ async function saveTransaction({ keepOpen = false } = {}) {
   };
 
   const shardPath = ledgerShardPath(txDate, state.member);
-  el('txSubmitBtn').disabled = true;
-  try {
-    setSyncStatus('syncing', '保存中…');
-    await state.store.upsertShardEvents(
-      shardPath,
-      [event],
-      `feat(finance): ${state.member} ${state.editingTxId ? 'update' : 'add'} ${event.kind} ${event.amount} ${event.currency}`,
-      (r) => r.id,
-    );
-    state.events.push(event);
-    rehydrateDb();
-    renderAll();
-    setSyncStatus('ok', `已同步 ${nowTimeHm()}`);
-    showToast(state.editingTxId ? '流水已更新' : '已保存一笔记录');
+  const commitMsg = `feat(finance): ${state.member} ${state.editingTxId ? 'update' : 'add'} ${event.kind} ${event.amount} ${event.currency}`;
 
-    if (keepOpen) {
-      el('txAmount').value = '';
-      el('txToAmount').value = '';
-      el('txNote').value = '';
-      el('txAmount').focus();
-    } else {
-      el('txDialog').close();
+  // Optimistic local update: apply immediately to in-memory events & SQLite (<10ms)
+  state.events.push(event);
+  if (state.db) {
+    state.db.run(
+      'INSERT OR REPLACE INTO fin_transactions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        event.id, event.tx_date, event.tx_time || '00:00', event.kind, event.category_id || null,
+        event.account_id, event.to_account_id || null, Number(event.amount), event.currency,
+        event.fx_rate_to_sgd != null ? Number(event.fx_rate_to_sgd) : null,
+        event.to_amount != null ? Number(event.to_amount) : null, event.to_currency || null,
+        event.note || '', event.created_by || event.updated_by || 'Z',
+        Number(event.include_in_stats ?? 1), Number(event.include_in_budget ?? 1),
+        event.updated_at, event.updated_by || event.created_by || 'Z',
+      ],
+    );
+  } else {
+    rehydrateDb();
+  }
+  renderAll();
+  showToast(state.editingTxId ? '流水已更新' : '已保存一笔记录');
+
+  if (keepOpen) {
+    el('txAmount').value = '';
+    el('txToAmount').value = '';
+    el('txNote').value = '';
+    el('txAmount').focus();
+  } else {
+    el('txDialog').close();
+  }
+
+  queueTxShardFlush(shardPath, event, commitMsg);
+}
+
+const pendingTxByShard = new Map();
+let txFlushTimer = null;
+let txFlushRunning = false;
+
+function queueTxShardFlush(shardPath, event, commitMsg) {
+  let bucket = pendingTxByShard.get(shardPath);
+  if (!bucket) {
+    bucket = { events: new Map(), msg: commitMsg };
+    pendingTxByShard.set(shardPath, bucket);
+  }
+  bucket.events.set(event.id, event);
+  bucket.msg = bucket.events.size > 1
+    ? `feat(finance): ${state.member} batch sync ${bucket.events.size} transactions`
+    : commitMsg;
+  setSyncStatus('syncing', `待同步 (${pendingTxByShard.size})…`);
+  clearTimeout(txFlushTimer);
+  txFlushTimer = setTimeout(() => { flushPendingTxShards(); }, 1200);
+}
+
+async function flushPendingTxShards() {
+  if (txFlushRunning || !pendingTxByShard.size || !state.store) return;
+  txFlushRunning = true;
+  clearTimeout(txFlushTimer);
+  try {
+    while (pendingTxByShard.size) {
+      const [shardPath, bucket] = pendingTxByShard.entries().next().value;
+      pendingTxByShard.delete(shardPath);
+      const batch = [...bucket.events.values()];
+      setSyncStatus('syncing', `同步中 (${batch.length})…`);
+      try {
+        await state.store.upsertShardEvents(shardPath, batch, bucket.msg, (r) => r.id);
+      } catch (err) {
+        // Re-queue on failure so no records are lost
+        const existingBucket = pendingTxByShard.get(shardPath) || { events: new Map(), msg: bucket.msg };
+        for (const ev of batch) {
+          if (!existingBucket.events.has(ev.id)) existingBucket.events.set(ev.id, ev);
+        }
+        pendingTxByShard.set(shardPath, existingBucket);
+        setSyncStatus('error', '同步失败，稍后重试');
+        showToast(`云端同步失败：${err.message || err}`);
+        return;
+      }
     }
-  } catch (err) {
-    setSyncStatus('error', '保存失败');
-    errEl.textContent = err.message || '保存失败，请重试。';
-    errEl.classList.remove('hidden');
+    setSyncStatus('ok', `已同步 ${nowTimeHm()}`);
   } finally {
-    el('txSubmitBtn').disabled = false;
+    txFlushRunning = false;
   }
 }
 
@@ -3227,7 +3279,17 @@ function bindEvents() {
     state.ledgerAllMonths = !state.ledgerAllMonths;
     renderLedgerView();
   });
+  let searchDebounceTimer = null;
   el('filterSearch').addEventListener('input', (e) => {
+    if (e.isComposing) return;
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      state.filters.search = e.target.value;
+      renderLedgerView();
+    }, 150);
+  });
+  el('filterSearch').addEventListener('compositionend', (e) => {
+    clearTimeout(searchDebounceTimer);
     state.filters.search = e.target.value;
     renderLedgerView();
   });
@@ -3394,11 +3456,37 @@ async function init() {
     navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
   }
 
+  const sqlPromise = loadSqlJs();
   const session = await readSession();
   if (!session) {
     location.replace('/family/login/?next=family-finance');
     return;
   }
+
+  let expiryTimer = null;
+  const lockSession = () => {
+    clearTimeout(expiryTimer);
+    clearSession();
+    el('financeApp')?.classList.add('hidden');
+    location.replace('/family/login/?next=family-finance');
+  };
+  if (Number.isFinite(session.expires)) {
+    const remaining = Math.max(0, session.expires - Date.now());
+    if (remaining <= 2147483647) {
+      expiryTimer = setTimeout(lockSession, remaining);
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPendingTxShards();
+  });
+  window.addEventListener('pagehide', () => {
+    flushPendingTxShards();
+    clearTimeout(expiryTimer);
+    el('financeApp')?.classList.add('hidden');
+  });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) location.reload();
+  });
 
   state.member = session.member;
   let tokenKey;
@@ -3421,7 +3509,7 @@ async function init() {
   el('memberBadge').textContent = session.username || state.member;
 
   try {
-    state.SQL = await loadSqlJs();
+    state.SQL = await sqlPromise;
   } catch (err) {
     showAuthError(`SQLite 引擎初始化失败：${err.message || err}`);
     return;
