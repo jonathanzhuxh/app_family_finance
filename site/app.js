@@ -1489,6 +1489,7 @@ function openAccountDialog(acc = null, balanceInfo = null) {
   el('accNotes').value = acc?.notes || '';
   el('accArchived').checked = Boolean(Number(acc?.archived || 0));
   el('accArchivedWrap').classList.toggle('hidden', !acc);
+  el('accDeleteBtn').classList.toggle('hidden', !acc);
   el('accountDialog').showModal();
 }
 
@@ -1596,6 +1597,38 @@ async function saveAccountForm(e) {
     }
   }
   el('accountDialog').close();
+}
+
+async function deleteAccount() {
+  if (!state.editingAccountId) return;
+  const id = state.editingAccountId;
+  const acc = getAccountMap().get(id);
+  const errEl = el('accountFormError');
+  errEl.classList.add('hidden');
+
+  const linkedTxCount = getAllTransactions().filter((t) => t.account_id === id || t.to_account_id === id).length;
+  if (linkedTxCount > 0) {
+    errEl.textContent = `该账户已有 ${linkedTxCount} 笔关联流水或余额记录，为保护账本完整无法直接删除；请勾选上方「归档该账户」，或先删除对应流水后再试。`;
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  const linkedRec = (state.config.recurring || []).filter((r) => r.account_id === id || r.to_account_id === id);
+  if (linkedRec.length > 0) {
+    errEl.textContent = `该账户仍被 ${linkedRec.length} 个记账模板引用，请先在「模版设置」中修改或删除相关模板。`;
+    errEl.classList.remove('hidden');
+    return;
+  }
+
+  if (!confirm(`确认永久删除账户「${acc?.name || id}」？`)) return;
+  const ok = await updateFinanceConfig(
+    (cfg) => {
+      cfg.accounts = (cfg.accounts || []).filter((a) => a.id !== id);
+    },
+    `feat(finance): delete account ${acc?.name || id}`,
+    '账户已删除',
+  );
+  if (ok) el('accountDialog').close();
 }
 
 function openCategoryDialog(cat = null, preset = {}) {
@@ -2115,6 +2148,7 @@ function bindEvents() {
     el('accBalanceCurrency').textContent = (e.target.value.trim().toUpperCase() || 'SGD');
   });
   el('accountForm').addEventListener('submit', saveAccountForm);
+  el('accDeleteBtn').addEventListener('click', deleteAccount);
   el('categoryForm').addEventListener('submit', saveCategoryForm);
   el('budgetScopeType').addEventListener('change', syncBudgetScopeUi);
   el('budgetForm').addEventListener('submit', saveBudgetForm);

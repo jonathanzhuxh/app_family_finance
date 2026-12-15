@@ -24,7 +24,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700&amp;display=swap">
   <link rel="stylesheet" href="./site/app.css?v=3">
   <link rel="stylesheet" href="/family/family-shell.css?v=1">
-  <script type="module" src="./site/app.js?v=5"></script>
+  <script type="module" src="./site/app.js?v=6"></script>
 </head>
 <body class="family-project">
   <section id="authGate" aria-label="Family Finance 身份验证">
@@ -527,6 +527,7 @@
       </label>
       <p class="form-error hidden" id="accountFormError" role="alert"></p>
       <footer class="dialog-foot">
+        <button type="button" id="accDeleteBtn" class="btn-danger hidden">删除账户</button>
         <div class="dialog-foot-right">
           <button type="button" class="btn-secondary" data-close-dialog="accountDialog">取消</button>
           <button type="submit" class="btn-primary">保存账户</button>
