@@ -289,14 +289,3 @@ export function transactionsToCsv(rows, accountMap, categoryMap, fxMap) {
   }
   return '\uFEFF' + lines.join('\r\n') + '\r\n';
 }
-
-export function isRecurringPostedInMonth(rec, transactions, yearMonth) {
-  const tag = `[固定:${rec.name}]`;
-  return (transactions || []).some((tx) => {
-    if (!String(tx.tx_date || '').startsWith(yearMonth)) return false;
-    if (tx.kind !== rec.kind || tx.account_id !== rec.account_id) return false;
-    if (tx.note && tx.note.includes(tag)) return true;
-    return Math.abs(Number(tx.amount) - Number(rec.amount)) < 0.01
-      && (rec.category_id ? tx.category_id === rec.category_id : true);
-  });
-}
