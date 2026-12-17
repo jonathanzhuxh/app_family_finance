@@ -156,13 +156,69 @@ function getMonthlySummary() {
 // Sync from Cache & GitHub (meta_family)
 // ============================================================================
 
+const FINANCE_CONFIG_SHARDS = {
+  meta: 'finance/config/meta.json',
+  fx_rates: 'finance/config/fx_rates.json',
+  accounts: 'finance/config/accounts.json',
+  categories: 'finance/config/categories.json',
+  recurring: 'finance/config/recurring.json',
+  budgets: 'finance/config/budgets.json',
+};
+
+function assembleFinanceConfig(docs) {
+  const metaDoc = docs.meta || {};
+  const fxDoc = docs.fx_rates || {};
+  const accDoc = docs.accounts || {};
+  const catDoc = docs.categories || {};
+  const recDoc = docs.recurring || {};
+  const budDoc = docs.budgets || {};
+
+  const meta = { ...(metaDoc.meta || {}) };
+  if (fxDoc.source) meta.fx_source = fxDoc.source;
+  if (fxDoc.updated_at) meta.fx_auto_updated_at = fxDoc.updated_at;
+
+  const timestamps = [metaDoc, fxDoc, accDoc, catDoc, recDoc, budDoc]
+    .map((d) => String(d.updated_at || ''))
+    .filter(Boolean)
+    .sort();
+
+  return {
+    version: metaDoc.version || 1,
+    updated_at: timestamps[timestamps.length - 1] || new Date().toISOString(),
+    meta,
+    fx_rates: fxDoc.rates || [],
+    accounts: accDoc.items || [],
+    categories: catDoc.items || [],
+    recurring: recDoc.items || [],
+    budgets: budDoc.items || [],
+  };
+}
+
+function stripFxMeta(meta) {
+  const clean = { ...(meta || {}) };
+  delete clean.fx_source;
+  delete clean.fx_auto_updated_at;
+  return clean;
+}
+
 async function loadFromCacheFirst() {
   const cached = await state.store.readCachedPrefix('finance/');
   if (!cached.length) return false;
-  const cfgFile = cached.find((f) => f.path === 'finance/config.json');
-  if (!cfgFile) return false;
+  const byPath = new Map(cached.map((f) => [f.path, f]));
   try {
-    state.config = JSON.parse(cfgFile.text);
+    const hasShards = Object.values(FINANCE_CONFIG_SHARDS).some((p) => byPath.has(p));
+    if (hasShards) {
+      const docs = {};
+      for (const [key, path] of Object.entries(FINANCE_CONFIG_SHARDS)) {
+        const hit = byPath.get(path);
+        docs[key] = hit ? JSON.parse(hit.text) : {};
+      }
+      state.config = assembleFinanceConfig(docs);
+    } else {
+      const legacy = byPath.get('finance/config.json');
+      if (!legacy) return false;
+      state.config = JSON.parse(legacy.text);
+    }
     const evs = [];
     for (const f of cached) {
       if (f.path.startsWith('finance/ledger/') && f.path.endsWith('.jsonl')) {
@@ -182,14 +238,25 @@ async function syncFromRemote({ silent = false } = {}) {
   state.syncing = true;
   setSyncStatus('syncing', '同步中…');
   try {
-    const [cfgRes, events] = await Promise.all([
-      state.store.readFile('finance/config.json'),
+    const shardEntries = Object.entries(FINANCE_CONFIG_SHARDS);
+    const [shardResults, events] = await Promise.all([
+      Promise.all(shardEntries.map(([, path]) => state.store.readFile(path))),
       state.store.loadDomainShards('finance/ledger'),
     ]);
-    if (!cfgRes) {
-      throw new Error('meta_family 缺少 finance/config.json，请先初始化账本配置。');
+    const hasShards = shardResults.some(Boolean);
+    if (hasShards) {
+      const docs = {};
+      shardEntries.forEach(([key], idx) => {
+        docs[key] = shardResults[idx] ? JSON.parse(shardResults[idx].text) : {};
+      });
+      state.config = assembleFinanceConfig(docs);
+    } else {
+      const legacy = await state.store.readFile('finance/config.json');
+      if (!legacy) {
+        throw new Error('meta_family 缺少 finance/config/ 配置目录，请先初始化账本配置。');
+      }
+      state.config = JSON.parse(legacy.text);
     }
-    state.config = JSON.parse(cfgRes.text);
     state.events = events;
     rehydrateDb();
     renderAll();
@@ -2462,17 +2529,75 @@ async function deleteCurrentTransaction() {
 async function updateFinanceConfig(mutator, commitMsg, successMsg) {
   setSyncStatus('syncing', '保存配置…');
   try {
-    const next = await state.store.updateJson(
-      'finance/config.json',
-      (cfg) => {
-        const clone = structuredClone(cfg || {});
-        clone.updated_at = new Date().toISOString();
-        mutator(clone);
-        return clone;
-      },
-      commitMsg,
-    );
-    state.config = next;
+    const before = structuredClone(state.config || {});
+    const preview = structuredClone(before);
+    const nowIso = new Date().toISOString();
+    preview.updated_at = nowIso;
+    mutator(preview);
+
+    const changedKeys = [];
+    if (JSON.stringify(stripFxMeta(before.meta)) !== JSON.stringify(stripFxMeta(preview.meta))) {
+      changedKeys.push('meta');
+    }
+    if (JSON.stringify(before.fx_rates || []) !== JSON.stringify(preview.fx_rates || [])) {
+      changedKeys.push('fx_rates');
+    }
+    for (const key of ['accounts', 'categories', 'recurring', 'budgets']) {
+      if (JSON.stringify(before[key] || []) !== JSON.stringify(preview[key] || [])) {
+        changedKeys.push(key);
+      }
+    }
+
+    const updatedDocs = {};
+    for (const key of changedKeys) {
+      const path = FINANCE_CONFIG_SHARDS[key];
+      updatedDocs[key] = await state.store.updateJson(
+        path,
+        (currentDoc) => {
+          const baseCfg = structuredClone(state.config || {});
+          if (key === 'meta') {
+            baseCfg.meta = { ...(currentDoc?.meta || {}), fx_source: baseCfg.meta?.fx_source, fx_auto_updated_at: baseCfg.meta?.fx_auto_updated_at };
+          } else if (key === 'fx_rates') {
+            baseCfg.fx_rates = currentDoc?.rates || [];
+          } else {
+            baseCfg[key] = currentDoc?.items || [];
+          }
+          mutator(baseCfg);
+          if (key === 'meta') {
+            return {
+              version: currentDoc?.version || baseCfg.version || 1,
+              updated_at: nowIso,
+              meta: stripFxMeta(baseCfg.meta),
+            };
+          }
+          if (key === 'fx_rates') {
+            return {
+              updated_at: nowIso,
+              source: baseCfg.meta?.fx_source || currentDoc?.source || 'manual',
+              rates: baseCfg.fx_rates || [],
+            };
+          }
+          return {
+            updated_at: nowIso,
+            items: baseCfg[key] || [],
+          };
+        },
+        commitMsg,
+      );
+    }
+
+    const nextCfg = structuredClone(preview);
+    if (updatedDocs.meta) {
+      nextCfg.meta = { ...updatedDocs.meta.meta, fx_source: nextCfg.meta?.fx_source, fx_auto_updated_at: nextCfg.meta?.fx_auto_updated_at };
+    }
+    if (updatedDocs.fx_rates) {
+      nextCfg.fx_rates = updatedDocs.fx_rates.rates || [];
+      nextCfg.meta = { ...(nextCfg.meta || {}), fx_source: updatedDocs.fx_rates.source, fx_auto_updated_at: updatedDocs.fx_rates.updated_at };
+    }
+    for (const key of ['accounts', 'categories', 'recurring', 'budgets']) {
+      if (updatedDocs[key]) nextCfg[key] = updatedDocs[key].items || [];
+    }
+    state.config = nextCfg;
     rehydrateDb();
     renderAll();
     setSyncStatus('ok', `已同步 ${nowTimeHm()}`);
